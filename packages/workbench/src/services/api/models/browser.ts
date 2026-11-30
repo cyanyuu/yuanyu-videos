@@ -70,6 +70,7 @@ export function createBrowserModels(): ModelAdapter {
         },
         async createVideoTask({ call, images, videos, audios, ...request }, options) {
             const temporaryUrls = new Map<string, Blob>();
+            const references = { id: crypto.randomUUID(), groupId: call.groupId, used: false };
             try {
                 const submission = await executeModel({ ...browserRun(call, options), ...request, action: "video", inputs: async (signal) => {
                     const sources = await readReferences([
@@ -79,7 +80,7 @@ export function createBrowserModels(): ModelAdapter {
                     ], signal);
                     const audioIndex = images.length + (videos?.length ?? 0);
                     return { images: sources.slice(0, images.length), videos: videos && sources.slice(images.length, audioIndex), audios: audios && sources.slice(audioIndex) };
-                } }, createBrowserScriptHost(options?.signal));
+                } }, createBrowserScriptHost(options?.signal, references));
                 if ("id" in submission) return submission;
                 const inputBlob = submission.result.url && temporaryUrls.get(submission.result.url);
                 return inputBlob ? { result: { blob: inputBlob } } : submission;

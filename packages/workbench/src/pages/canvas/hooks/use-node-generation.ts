@@ -164,11 +164,16 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         return true;
     }, []);
 
-    const releaseWebSubmission = useCallback((nodeId: string, submissionId: string) => {
+    const releaseWebSubmission = useCallback((nodeId: string, submissionId: string, error?: unknown) => {
         if (session.signal.aborted || session.getSnapshot().nodes.find((node) => node.id === nodeId)?.metadata?.webVideoSubmissionId !== submissionId) return;
         const request = generationRequestsRef.current.get(nodeId);
         if (request?.webVideoSubmissionId === submissionId) request.webVideoSubmissionId = undefined;
-        setGenerationNodes((nodes) => nodes.map((node) => node.id === nodeId ? resetWebVideoSubmission(node) : node));
+        setGenerationNodes((nodes) => nodes.map((node) => {
+            if (node.id !== nodeId) return node;
+            const reset = resetWebVideoSubmission(node);
+            if (!error || isGenerationCanceled(error) || node.metadata?.webVideoTask) return reset;
+            return { ...reset, metadata: { ...reset.metadata, errorDetails: `${generationErrorMessage(error)}\n${reset.metadata?.errorDetails ?? ""}`.trim() } };
+        }));
     }, [session, setGenerationNodes]);
 
     const mediaReceipt = useCallback((nodeId: string, signal: AbortSignal, taskId: string | undefined, onAccepted: () => void) => {
@@ -516,7 +521,6 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     );
                     if (failedReceipt) throw failedReceipt.reason;
                     if (hasFailure) toast.error(resultAccepted ? "部分图片生成失败" : firstError || "生成失败", workbenchMessageOptions.error);
-                    if (!resultAccepted) throw new PluginError("PLUGIN_OPERATION_FAILED");
                     return;
                 }
 
@@ -624,7 +628,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 if (!firstText) throw new PluginError("PLUGIN_OPERATION_FAILED");
             } catch (error) {
                 if (webVideoSubmissionId) {
-                    releaseWebSubmission(rootId, webVideoSubmissionId);
+                    releaseWebSubmission(rootId, webVideoSubmissionId, error);
                     throw error;
                 }
                 if (resultAccepted || controller.signal.aborted || isGenerationCanceled(error)) throw error;
@@ -785,7 +789,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 if (!applied) throw new PluginError("PLUGIN_INACTIVE");
             } catch (error) {
                 if (webVideoSubmissionId) {
-                    releaseWebSubmission(node.id, webVideoSubmissionId);
+                    releaseWebSubmission(node.id, webVideoSubmissionId, error);
                     throw error;
                 }
                 if (resultAccepted || controller.signal.aborted || isGenerationCanceled(error)) throw error;

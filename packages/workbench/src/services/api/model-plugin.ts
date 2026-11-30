@@ -54,7 +54,7 @@ export async function runModelCall<T = unknown>(args: RunPluginArgs & { config: 
 }
 
 /** 浏览器读取素材、上传公开链接和识别本地代理的方式。 */
-export function createBrowserScriptHost(signal?: AbortSignal): ScriptHost {
+export function createBrowserScriptHost(signal?: AbortSignal, references?: { id: string; groupId: string; used: boolean }): ScriptHost {
     const toBlob = async (source: string | Blob) => {
         if (source instanceof Blob) return source;
         try {
@@ -87,8 +87,12 @@ export function createBrowserScriptHost(signal?: AbortSignal): ScriptHost {
         },
         toPublicUrl: async (source) => {
             const { toPublicMediaUrl } = await import("@workbench/services/object-storage");
-            return toPublicMediaUrl(source, signal);
+            const url = await toPublicMediaUrl(source, signal, references?.id);
+            if (references && url.includes(`/api/temporary-media/${references.id}/`)) references.used = true;
+            return url;
         },
+        requestHeaders: (url): Record<string, string> => references?.used && url.startsWith("/api/relay/") && url.endsWith("/v1/videos")
+            ? { "X-Studio-References": references.id, "X-Studio-Group": references.groupId } : {},
         proxied: (url) => {
             const proxyBase = normalizeLocalProxyUrl(useConfigStore.getState().config.proxyUrl);
             return network.kind === "browser" && Boolean(proxyBase) && url.startsWith(`${proxyBase}/`);

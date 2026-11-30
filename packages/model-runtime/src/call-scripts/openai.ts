@@ -213,6 +213,35 @@ if (taskId) {
     }
     return { status: "pending" };
 }
+// 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
+if (/seedance|seedence/i.test(model)) {
+    const content = [];
+    for (const [sources, type] of [[images, "image"], [videos, "video"], [audios, "audio"]]) {
+        for (const [index, source] of sources.entries()) {
+            const url = await utils.toPublicUrl(source);
+            const item = { type: type + "_url", [type + "_url"]: { url } };
+            if (type === "image") {
+                item.role = options.mode === "frames" && index < 2 ? (index === 0 ? "first_frame" : "last_frame") : "reference_image";
+            } else {
+                item.role = "reference_" + type;
+            }
+            content.push(item);
+        }
+    }
+    const created = unwrap(await utils.http.post("/videos", {
+        model,
+        prompt,
+        seconds: Number(options.seconds),
+        metadata: {
+            content,
+            resolution: options.resolution,
+            ratio: options.ratio,
+            generate_audio: options.generateAudio,
+            watermark: options.watermark,
+        },
+    }));
+    return { id: created.id };
+}
 // 标准 Videos 仅上传一个 input_reference 文件；多素材请选对应协议。
 if (images.length > 1 || videos.length || audios.length) {
     throw new Error("SCRIPT_VIDEO_REFERENCES_UNSUPPORTED");

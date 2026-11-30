@@ -10,6 +10,8 @@ import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOpt
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import styles from "./app-config-modal.module.css";
 import { SettingsNetworkSwitch } from "./settings-network-controls";
+import { network } from "@workbench/services/network/runtime";
+import { useTemporaryMediaStore } from "@workbench/stores/use-temporary-media-store";
 
 const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "videoModel" | "textModel" | "audioModel"; label: string }[] = [
     { capability: "image", modelKey: "imageModel", label: "默认生图模型" },
@@ -18,7 +20,25 @@ const modelGroups: { capability: ModelCapability; modelKey: "imageModel" | "vide
     { capability: "audio", modelKey: "audioModel", label: "默认音频模型" },
 ];
 
+function ConfigDefaultModels() {
+    const sectionId = useId();
+    const config = useConfigStore((state) => state.config);
+    const updateConfig = useConfigStore((state) => state.updateConfig);
+    return (
+        <section aria-labelledby={sectionId} className="mb-4">
+            <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>
+            <div className="grid gap-4 md:grid-cols-2">
+                {modelGroups.map(({ capability, modelKey, label }) => <div key={modelKey} className="mb-6 min-w-0">
+                    <label htmlFor={`${sectionId}-${modelKey}`} className="mb-2 block w-fit text-sm leading-[22px]">{label}</label>
+                    <ModelPicker id={`${sectionId}-${modelKey}`} config={config} value={config[modelKey]} onChange={(model) => updateConfig(modelKey, model)} capability={capability} fullWidth />
+                </div>)}
+            </div>
+        </section>
+    );
+}
+
 export function ConfigPreferences() {
+    const temporaryNotice = useTemporaryMediaStore();
     const sectionId = useId();
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
@@ -46,15 +66,11 @@ export function ConfigPreferences() {
         } else updateOptions(category, [...current, { value: text, label: label.trim() || (category === "imageCount" ? `${text} 张` : text), enabled: true }]);
     };
     return <>
-        <section aria-labelledby={sectionId} className="mb-4">
-            <h3 id={sectionId} className="mb-2 text-sm font-semibold">默认模型</h3>
-            <div className="grid gap-4 md:grid-cols-2">
-                {modelGroups.map(({ capability, modelKey, label }) => <div key={modelKey} className="mb-6 min-w-0">
-                    <label htmlFor={`${sectionId}-${modelKey}`} className="mb-2 block w-fit text-sm leading-[22px]">{label}</label>
-                    <ModelPicker id={`${sectionId}-${modelKey}`} config={config} value={config[modelKey]} onChange={(model) => updateConfig(modelKey, model)} capability={capability} fullWidth />
-                </div>)}
-            </div>
-        </section>
+        <ConfigDefaultModels />
+        {network.temporaryMedia ? <div className="settings-network mb-6 flex items-center justify-between gap-3">
+            <div><label htmlFor={`${sectionId}-temporary-notice`} className="text-sm">显示临时素材托管提示</label><p className="text-xs text-(--channel-tertiary)">仅在使用服务器临时素材托管时提示，不影响生成。</p>{temporaryNotice.error ? <p role="status" className="text-xs">提示偏好未能保存或读取，请稍后重试。</p> : null}</div>
+            <SettingsNetworkSwitch id={`${sectionId}-temporary-notice`} disabled={temporaryNotice.loading || temporaryNotice.saving} checked={temporaryNotice.show} onCheckedChange={(show) => void temporaryNotice.setShow(show)} />
+        </div> : null}
         <section aria-labelledby={`${sectionId}-options`} className="mb-8">
             <h3 id={`${sectionId}-options`} className="mb-1 text-sm font-semibold">生成可选项</h3>
             <p className="mb-4 text-sm leading-[22px] text-(--channel-tertiary)">决定创作页和画布参数弹窗里出现哪些选项；具体使用哪一个仍在参数弹窗里选择。点击标签即可添加或移除，至少保留一个。</p>

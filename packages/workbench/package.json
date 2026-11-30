@@ -64,6 +64,9 @@
   "packageManager": "pnpm@12.6.0",
   "description": "Web 与本地工作台复用的画布、业务页面和客户端 adapter",
   "exports": {
+    "./utils/indexed-db": "./src/utils/indexed-db.ts",
+    "./stores/*": "./src/stores/*.ts",
+    "./hooks/*": "./src/hooks/*.ts",
     "./env": "./src/vite-env.d.ts",
     "./styles/*": "./src/styles/*",
     "./components/*": "./src/components/*.tsx",

@@ -4,6 +4,9 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { exportCanvasProjects } from "@workbench/lib/canvas/canvas-export";
 import type { CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 
+// Export only reads the immutable records; keep recursive readonly expansion out of the hook's call site.
+const exportStoredProjects = exportCanvasProjects as unknown as (projects: readonly CanvasProject[], fileName: string, signal: AbortSignal) => Promise<void>;
+
 export function useProjectExport() {
     const current = useRef<AbortController | null>(null);
     useLayoutEffect(() => {
@@ -18,7 +21,7 @@ export function useProjectExport() {
         const signal = current.current?.signal;
         if (!signal || signal.aborted) return;
         try {
-            await exportCanvasProjects(projects, fileName, signal);
+            await exportStoredProjects(projects, fileName, signal);
         } catch (error) {
             console.error("[canvas] project export", error);
             if (!signal.aborted) toast.error("导出失败，请重试。", workbenchMessageOptions.error);

@@ -21,7 +21,7 @@ export function SettingsPasswordInput({ id, label, value, ...props }: Omit<Compo
     );
 }
 
-export function SettingsNetworkSwitch({ checked, onCheckedChange, ...props }: Pick<ComponentProps<typeof Switch>, "id" | "size" | "aria-label" | "aria-labelledby" | "aria-describedby"> & { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+export function SettingsNetworkSwitch({ checked, onCheckedChange, ...props }: Pick<ComponentProps<typeof Switch>, "id" | "size" | "disabled" | "aria-label" | "aria-labelledby" | "aria-describedby"> & { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
     return <Switch {...props} className="settings-network-switch" checked={checked} onCheckedChange={onCheckedChange} onKeyDown={(event) => {
         if (event.key === "ArrowLeft" && checked) onCheckedChange(false);
         if (event.key === "ArrowRight" && !checked) onCheckedChange(true);

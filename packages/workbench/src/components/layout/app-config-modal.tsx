@@ -26,18 +26,18 @@ import styles from "./app-config-modal.module.css";
 
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
+    { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:channels", title: "渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
     { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
     { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
     { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, Content: ConfigObjectStorage },
-    { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
 
-function AppConfigPanel() {
+function AppConfigPanel({ hideModelConfiguration = false }: { hideModelConfiguration?: boolean }) {
     const configInputRef = useRef<HTMLInputElement>(null);
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
     const open = useConfigStore((state) => state.isConfigOpen);
@@ -46,8 +46,8 @@ function AppConfigPanel() {
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty);
-    const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
+    const appTabs = allTabs.filter((tab) => (!hideModelConfiguration || tab.id !== "builtin:channels") && (tab.id !== "builtin:appearance" || !appearanceEmpty));
+    const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs.find((tab) => hideModelConfiguration && tab.id === "builtin:preferences") ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
         if (!open) return;
@@ -102,7 +102,7 @@ function AppConfigPanel() {
                     {tab.icon}<span className="sr-only sm:not-sr-only">{tab.title}</span>
                 </Tabs.Trigger>)}
             </Tabs.List>
-            <div className="mt-4 shrink-0 border-t border-(--channel-line) pt-3">
+            {!hideModelConfiguration ? <div className="mt-4 shrink-0 border-t border-(--channel-line) pt-3">
                 <div className="grid grid-cols-2 sm:gap-1">
                     <Button type="button" variant="ghost" className="h-9 min-w-0 px-1 sm:px-2" title="导入配置" aria-label="导入配置" onClick={() => configInputRef.current?.click()}><Upload aria-hidden className="size-4" /><span className="hidden sm:inline">导入</span></Button>
                     <Button type="button" variant="ghost" className="h-9 min-w-0 px-1 sm:px-2" title="导出配置" aria-label="导出配置" onClick={() => {
@@ -110,7 +110,7 @@ function AppConfigPanel() {
                     }}><Download aria-hidden className="size-4" /><span className="hidden sm:inline">导出</span></Button>
                 </div>
                 <p className="m-0 hidden pt-2 text-center text-xs leading-5 whitespace-nowrap text-(--channel-tertiary) sm:block">含密钥，请妥善保管</p>
-            </div>
+            </div> : null}
         </div>
         <Tabs.Content key={activeId} value={activeId} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {current.page ? <>
@@ -130,7 +130,7 @@ function AppConfigPanel() {
     </Tabs.Root>;
 }
 
-export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
+export function AppConfigModal({ noticeOpen, hideModelConfiguration = false }: { noticeOpen: boolean; hideModelConfiguration?: boolean }) {
     const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
     const returnFocus = useRef<HTMLElement | null>(null);
     const dialog = useRef<HTMLDivElement>(null);
@@ -166,7 +166,7 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
                         <Dialog.Title className="m-0 text-base leading-6 font-semibold">设置</Dialog.Title>
                         <Dialog.Close aria-label="关闭" className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
                     </header>
-                    {isConfigOpen && <AppConfigPanel />}
+                    {isConfigOpen && <AppConfigPanel hideModelConfiguration={hideModelConfiguration} />}
                 </Dialog.Content>
             </Dialog.Overlay>
         </Dialog.Portal>

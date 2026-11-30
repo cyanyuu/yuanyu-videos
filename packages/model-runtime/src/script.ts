@@ -40,6 +40,8 @@ export type ScriptArgs = {
 };
 
 export type ScriptHost = {
+    /** Host-only headers for authenticated same-origin task receipts. */
+    requestHeaders?: (url: string) => Record<string, string>;
     mapUrl: (url: string) => string;
     toBlob: (source: string | Blob) => Promise<Blob>;
     toDataUrl: (source: string | Blob) => Promise<string>;
@@ -69,6 +71,7 @@ function kilobytes(bytes: number) {
 /** 编码数据只保留类型和大小，避免把图片、音视频内容写进调用记录。 */
 function traceValue(value: unknown): unknown {
     if (typeof value === "string") {
+        if (/\/api\/temporary-media\/[a-f0-9-]+\/[A-Za-z0-9_-]{43}/.test(value)) return value.replace(/(\/api\/temporary-media\/[a-f0-9-]+\/)[A-Za-z0-9_-]{43}/g, "$1***");
         const dataUrl = value.match(/^data:([^;,]*)[;,]/);
         if (dataUrl) return `[${dataUrl[1] || "数据"}，${kilobytes(value.length * 0.75)}]`;
         return value.length > 1000 && /^[A-Za-z0-9+/=_-]+$/.test(value) ? `[base64 数据，${kilobytes(value.length * 0.75)}]` : value;
@@ -90,9 +93,10 @@ function traceValue(value: unknown): unknown {
 }
 
 function traceUrl(url: string) {
-    const parsed = new URL(url);
+    const absolute = /^https?:/i.test(url);
+    const parsed = new URL(url, "http://model-request.invalid");
     for (const name of [...parsed.searchParams.keys()]) if (secretName.test(name)) parsed.searchParams.set(name, "***");
-    return parsed.toString();
+    return absolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
 function traceHeaders(headers: unknown) {
@@ -114,20 +118,21 @@ async function traceRequest(request: AxiosRequestConfig, onUpstream: RequestOpti
     return response;
 }
 
-function pluginUrl(config: ModelExecutionConfig, path: string, host: ScriptHost) {
-    if (/^https?:/i.test(path)) return host.mapUrl(path);
-    return host.mapUrl(buildModelApiUrl(config.baseUrl, path.startsWith("/") ? path : `/${path}`));
+function pluginUrl(config: ModelExecutionConfig, path: string) {
+    if (/^https?:/i.test(path)) return path;
+    return buildModelApiUrl(config.baseUrl, path.startsWith("/") ? path : `/${path}`);
 }
 
 function createPluginHttp(config: ModelExecutionConfig, host: ScriptHost, options?: RequestOptions): PluginHttp {
     const run = async (method: "get" | "post", path: string, body: unknown, opts?: PluginHttpOptions) => {
         const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+        const target = host.mapUrl(pluginUrl(config, path));
         const response = await traceRequest({
             method,
-            url: pluginUrl(config, path, host),
+            url: target,
             data: method === "post" ? body : undefined,
             params: opts?.params,
-            headers: pluginHeaders({ Authorization: `Bearer ${config.apiKey}`, ...opts?.headers }, method === "post" && !isForm && body !== undefined),
+            headers: pluginHeaders({ Authorization: `Bearer ${config.apiKey}`, ...opts?.headers, ...host.requestHeaders?.(target) }, method === "post" && !isForm && body !== undefined),
             responseType: opts?.responseType === "blob" ? "arraybuffer" : opts?.responseType || "json",
             signal: options?.signal,
         }, options?.onUpstream);
@@ -135,7 +140,7 @@ function createPluginHttp(config: ModelExecutionConfig, host: ScriptHost, option
         return opts?.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };
     return {
-        url: (path) => pluginUrl(config, path, host),
+        url: (path) => pluginUrl(config, path),
         post: (path, body, opts) => run("post", path, body, opts),
         get: (path, opts) => run("get", path, undefined, opts),
     };
@@ -145,7 +150,8 @@ function createPluginHttp(config: ModelExecutionConfig, host: ScriptHost, option
 function createPluginRequest(config: ModelExecutionConfig, host: ScriptHost, options?: RequestOptions) {
     return async (requestConfig: AxiosRequestConfig & { url: string }) => {
         const url = /^https?:/i.test(requestConfig.url) ? requestConfig.url : config.baseUrl.replace(/\/+$/, "") + "/" + requestConfig.url.replace(/^\//, "");
-        const response = await traceRequest({ ...requestConfig, responseType: requestConfig.responseType === "blob" ? "arraybuffer" : requestConfig.responseType, url: host.mapUrl(url), signal: options?.signal }, options?.onUpstream);
+        const target = host.mapUrl(url);
+        const response = await traceRequest({ ...requestConfig, headers: { ...requestConfig.headers, ...host.requestHeaders?.(target) }, responseType: requestConfig.responseType === "blob" ? "arraybuffer" : requestConfig.responseType, url: target, signal: options?.signal }, options?.onUpstream);
         if (response.data?.error) throw new axios.AxiosError("Model request failed", undefined, response.config, response.request, response);
         return requestConfig.responseType === "blob" && !(response.data instanceof Blob) ? new Blob([response.data], { type: response.headers["content-type"] as string }) : response.data;
     };

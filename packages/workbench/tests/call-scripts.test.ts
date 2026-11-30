@@ -921,3 +921,21 @@ for (const fixture of fixtures) {
         }
     });
 }
+
+test("Seedance uses the gateway plugin JSON metadata contract", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "Seedance text-to-video",
+        input: { model: "doubao-seedance-2-0-260128" },
+        steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
+            data: { model: "doubao-seedance-2-0-260128", prompt: "测试提示词", seconds: 6,
+                metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
+            response: { id: "task-seedance", status: "queued" } }],
+        result: { id: "task-seedance" },
+    });
+});
+
+test("Seedance references use public metadata URLs instead of multipart files", async () => {
+ const script=builtinCallScripts.find(item=>item.id==="openai-video")!;
+ await checkCase(script, { name:"Seedance references", input:{model:"doubao-seedance-2-0-260128",images:[imageUrl],videos:[videoUrl],audios:[audioUrl],options:{mode:"reference"}}, steps:[{method:"post",url:root+"/v1/videos",headers:bearer,data:{model:"doubao-seedance-2-0-260128",prompt:"测试提示词",seconds:6,metadata:{content:[{type:"image_url",image_url:{url:imageUrl},role:"reference_image"},{type:"video_url",video_url:{url:videoUrl},role:"reference_video"},{type:"audio_url",audio_url:{url:audioUrl},role:"reference_audio"}],resolution:"720p",ratio:"16:9",generate_audio:true,watermark:false}},response:{id:"ref-task"}}],result:{id:"ref-task"}});
+});

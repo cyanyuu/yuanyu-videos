@@ -2,6 +2,11 @@
   "name": "infinite-canvas-workspace",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "plugins/*"
+  ],
   "packageManager": "pnpm@12.6.0",
   "scripts": {
     "dev": "pnpm --filter @basketikun/infinite-canvas dev",
@@ -11,8 +16,8 @@
     "test": "pnpm -r --if-present test",
     "lint:plugins": "eslint \"plugins/*/src/**/*.{ts,tsx}\"",
     "lint:boundaries": "eslint packages/shared/src",
-    "dev:web": "pnpm --filter @infinite-canvas/web dev",
-    "build:web": "pnpm --filter @infinite-canvas/web build",
+    "dev:web": "pnpm --dir apps/web dev",
+    "build:web": "pnpm --dir apps/web build",
     "dev:desktop": "pnpm --filter @infinite-canvas/desktop dev",
     "build:desktop": "pnpm --filter @infinite-canvas/desktop build"
   },
@@ -21,5 +26,8 @@
     "typescript-eslint": "^8.72.1",
     "typescript": "^6.0.3",
     "tsx": "^4.19.0"
+  },
+  "overrides": {
+    "fumadocs-core@16.9.3>mdast-util-to-markdown": "2.1.2"
   }
 }

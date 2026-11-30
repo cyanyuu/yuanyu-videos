@@ -1,9 +1,19 @@
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 
 /** 1.0 起使用独立库名，不读取 0.x 版本留下的浏览器数据。 */
-export const appDatabase = "infinite-canvas-v1";
-export const pluginDataDatabase = "infinite-canvas-v1-plugins";
-export const pluginFilesDatabase = "infinite-canvas-v1-plugin-files";
+export let appDatabase = "infinite-canvas-v1";
+export let pluginDataDatabase = "infinite-canvas-v1-plugins";
+export let pluginFilesDatabase = "infinite-canvas-v1-plugin-files";
+export let browserUserScope = "";
+
+/** Set once before importing browser adapters and stores; account changes reload the application. */
+export function configureBrowserUserScope(userId: number) {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || browserUserScope) throw new Error("Invalid browser user scope");
+    browserUserScope = `yuanyu:${userId}`;
+    appDatabase += `-${browserUserScope}`;
+    pluginDataDatabase += `-${browserUserScope}`;
+    pluginFilesDatabase += `-${browserUserScope}`;
+}
 
 /** 只打开已经建立的数据库，避免读取操作创建空库。 */
 export function openDatabase(name: string) {

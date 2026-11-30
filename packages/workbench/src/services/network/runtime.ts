@@ -7,6 +7,12 @@ export type NetworkAdapter = {
      * 将外部地址映射到当前入口的请求路径，本地素材地址保持不变。
      */
     url: (url: string, mode?: "sync") => string;
+    /** Studio's authenticated server fallback; other entry points retain their own storage. */
+    temporaryMedia?: {
+        upload: (blob: Blob, batchId: string, signal?: AbortSignal) => Promise<string>;
+        readNotice: () => Promise<{ show: boolean }>;
+        saveNotice: (show: boolean) => Promise<void>;
+    };
 };
 
 export let network: NetworkAdapter;

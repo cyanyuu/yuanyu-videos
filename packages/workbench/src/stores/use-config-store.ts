@@ -2,6 +2,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { browserUserScope } from "@workbench/utils/indexed-db";
 import { nanoid } from "nanoid";
 import { toast } from "sonner";
 
@@ -50,7 +51,7 @@ export type AiConfig = {
     generationOptions: GenerationOptions;
 };
 
-export const CONFIG_STORE_KEY = "infinite-canvas-v1:ai_config_store";
+export const CONFIG_STORE_KEY = `infinite-canvas-v1:ai_config_store${browserUserScope ? `:${browserUserScope}` : ""}`;
 const GROUP_MODEL_SEPARATOR = "::";
 const OPENAI_BASE_URL = "https://api.openai.com";
 export const LOCAL_PROXY_PACKAGE = "@basketikun/canvas-proxy";

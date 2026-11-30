@@ -10,8 +10,10 @@ import { router } from "./router";
 
 import { NavigationContext } from "@infinite-canvas/workbench/constant/navigation-tools";
 import { navigationTools } from "./navigation";
+import { useThemeStore } from "@infinite-canvas/workbench/stores/use-theme-store";
 
 initAnalytics();
+if (!localStorage.getItem("infinite-canvas-v1:theme_store")) useThemeStore.getState().setTheme("light");
 document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
 
 createRoot(document.getElementById("root")!).render(

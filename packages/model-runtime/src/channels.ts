@@ -22,6 +22,7 @@ export async function fetchChannelModels(baseUrl: string, apiKey: string, format
         if (axios.isAxiosError(error)) {
             const status = error.response?.status;
             console.warn("[channels] model list request failed", { status, code: error.code });
+            if (error.response?.data?.error?.code === "UPSTREAM_KEY_REJECTED") throw new ModelExecutionError("MODEL_LIST_AUTH", "Yuanyu API rejected this model API key. Copy a complete model API key from Yuanyu API token management; login passwords and personal access tokens cannot be used here.");
             if (status === 401 || status === 403 || error.response?.data?.error?.code === "invalid_api_key") throw new ModelExecutionError("MODEL_LIST_AUTH");
             if (status === 429) throw new ModelExecutionError("MODEL_LIST_LIMITED");
             if (!error.response) throw new ModelExecutionError(url !== endpoint ? "MODEL_PROXY" : "MODEL_LIST_CONNECTION");
