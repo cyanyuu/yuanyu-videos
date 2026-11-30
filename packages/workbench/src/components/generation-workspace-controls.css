@@ -43,10 +43,10 @@
 .generation-workspace-controls [data-variant="outline"]:enabled:hover { border-color: var(--workbench-button-hover); color: var(--workbench-button-hover); }
 .generation-workspace-controls :where(button)[data-variant]:focus-visible { outline: 3px solid var(--workbench-button-focus); outline-offset: 1px; }
 .generation-workspace-controls [data-size="xs"] { height: 24px; padding: 0 7px; border-radius: 4px; }
-.workbench-checkbox { appearance: none; cursor: pointer; border: 1px solid var(--generation-border); border-radius: 4px; background: var(--generation-control); }
-.workbench-checkbox:checked { border-color: var(--generation-primary); background: var(--generation-primary); }
-.workbench-checkbox:checked::before { content: ""; display: block; width: 5px; height: 9px; margin: 1px 0 0 5px; border: solid var(--generation-primary-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.workbench-checkbox:focus-visible { outline: 3px solid var(--workbench-button-focus); outline-offset: 1px; }
+.workbench-checkbox { appearance: none; flex-shrink: 0; cursor: pointer; border: 1px solid var(--generation-border, var(--input)); border-radius: 4px; background: var(--generation-control, var(--background)); }
+.workbench-checkbox:checked { border-color: var(--generation-primary, var(--primary)); background: var(--generation-primary, var(--primary)); }
+.workbench-checkbox:checked::before { content: ""; display: block; width: 5px; height: 9px; margin: 1px 0 0 5px; border: solid var(--generation-primary-text, var(--primary-foreground)); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.workbench-checkbox:focus-visible { outline: 3px solid var(--workbench-button-focus, var(--ring)); outline-offset: 1px; }
 .workbench-checkbox:disabled { opacity: .5; cursor: not-allowed; }
 .generation-workspace-controls [data-size="lg"] { height: 40px; font-size: 16px; line-height: 1.57143; border-radius: 8px; border: 1px solid transparent; background: var(--generation-primary); color: var(--generation-primary-text); box-shadow: none; }
 .generation-workspace-controls [data-size="lg"]:enabled:hover { background: var(--workbench-button-hover); }
