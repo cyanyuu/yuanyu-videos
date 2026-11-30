@@ -174,19 +174,18 @@ pnpm build:desktop
 
 会为当前系统和架构打包应用到 `apps/desktop/dist/`，与 CLI 共用 `~/.infinite-canvas/workspace` 工作区。签名、安装程序和自动更新需要自行处理，详见 [桌面版说明](apps/desktop/README.md)。
 
-### Docker 运行（纯 Web 版）
+### Docker 部署（源语 Studio）
 
 ```bash
-git clone git@github.com:basketikun/infinite-canvas.git
-cd infinite-canvas
-docker compose up -d
+# 在本仓库根目录执行，需要 Docker Compose v2.20.0 或更新版本。
+cp deploy/studio.env.example deploy/studio.env
+# 编辑 deploy/studio.env，配置域名、数据库密码及 API Key 加密密钥。
+docker compose --env-file deploy/studio.env --profile https up -d --build
 ```
 
-运行后默认端口3000，可访问 `http://localhost:3000`。
+默认从当前源码构建前端与 Go API，并启动 PostgreSQL，数据库和云端素材使用持久化卷。自带 Caddy 可提供 HTTPS；已有 HTTPS 反向代理时省略 `--profile https`，转发到 `127.0.0.1:8088`。
 
-首次打开后进入右上角配置，填入自己的 OpenAI 兼容 `Base URL` 和 `API Key`。
-
-如果默认的OpenAI接口调用方式与您的API不同，可自定义生图/视频脚本调用。
+域名、密钥生成、首次管理员初始化与备份步骤见 [源语 Studio 部署说明](YUANYU-DEPLOYMENT.md)。真实环境文件不要提交 Git；容器构建、静态资源和线上生成仍需部署验收。
 
 ## 效果展示
 

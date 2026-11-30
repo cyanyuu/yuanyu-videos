@@ -15,3 +15,14 @@ apps/web/out
 *.log
 .env*
 !.env.example
+
+**/*.env
+**/studio.env
+backend/data
+.taste-skill
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite
+**/*.sqlite3
+bun.lock

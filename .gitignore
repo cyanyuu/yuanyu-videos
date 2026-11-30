@@ -14,3 +14,5 @@ apps/web/dist
 **/dist
 packages/workbench/public/plugins
 apps/cli/agent-instructions.md
+
+deploy/studio.env

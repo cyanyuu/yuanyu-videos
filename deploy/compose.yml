@@ -1,0 +1,119 @@
+name: yuanyu-studio
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: studio
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment file}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    environment:
+      PORT: "8080"
+      APP_ORIGIN: ${APP_ORIGIN:?Set the public HTTPS origin}
+      DEVELOPMENT: "false"
+      DATABASE_DRIVER: postgres
+      DATABASE_DSN: "host=postgres user=studio password=${POSTGRES_PASSWORD} dbname=studio port=5432 sslmode=disable TimeZone=UTC"
+      DATA_DIR: /data
+      MAX_CLOUD_PROJECTS: ${MAX_CLOUD_PROJECTS:-5}
+      USER_STORAGE_MB: ${USER_STORAGE_MB:-50}
+      TOTAL_STORAGE_GB: ${TOTAL_STORAGE_GB:-30}
+      IMAGE_MAX_MB: ${IMAGE_MAX_MB:-20}
+      VIDEO_MAX_MB: ${VIDEO_MAX_MB:-50}
+      MIN_FREE_DISK_GB: ${MIN_FREE_DISK_GB:-20}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      API_KEY_ENCRYPTION_KEY: ${API_KEY_ENCRYPTION_KEY:?Set API_KEY_ENCRYPTION_KEY in the environment file}
+      TRUSTED_PROXIES: "172.29.241.10"
+    volumes:
+      - api-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/studio-api", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    stop_grace_period: 40s
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:3000"
+    networks:
+      default:
+        ipv4_address: 172.29.241.10
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    environment:
+      STUDIO_DOMAIN: ${STUDIO_DOMAIN:-studio.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    networks:
+      default:
+        ipv4_address: 172.29.241.11
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  postgres-data:
+  api-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.241.0/24
+          gateway: 172.29.241.1
+

@@ -1,0 +1,17 @@
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/studio-api .
+
+FROM alpine:3.23
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -S -g 10001 studio \
+    && adduser -S -D -H -u 10001 -G studio studio \
+    && mkdir /data && chown studio:studio /data
+COPY --from=build /out/studio-api /usr/local/bin/studio-api
+USER studio
+WORKDIR /data
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/studio-api"]
