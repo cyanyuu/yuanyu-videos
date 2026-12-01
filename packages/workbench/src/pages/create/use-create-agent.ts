@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
+import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { channelWrites, getModelConfigIssue, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
@@ -203,6 +204,8 @@ export function useCreateAgent({ config, openConfigDialog }: {
                     : error instanceof Error && error.message === "TEXT_CONFIG_MISSING" ? "请先在渠道设置中选择可用的文本模型。"
                         : error instanceof Error && error.message === "CHAT_COMPACTION_FAILED" ? "上下文压缩没有完成，本次运行已停止。可稍后重试，或新建对话继续。"
                             : error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT" ? "最近两轮内容需要保留，目前没有更早的内容可以压缩，请新建对话后继续。"
+                                : error instanceof ModelExecutionError ? error.message
+                                : error instanceof Error && error.message ? `模型请求失败：${error.message}`
                                 : "本次 Agent 运行没有完成，请检查模型与渠道设置后重试。";
             const nextItems = latest.items.map((item) => (item.role === "assistant" || item.role === "tool") && item.status === "running" ? { ...item, status: "failed" as const } : item);
             latest = { ...latest, items: [...nextItems, { id: nanoid(), role: "error", text: message, createdAt: Date.now() }] };

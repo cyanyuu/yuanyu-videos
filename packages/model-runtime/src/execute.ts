@@ -41,12 +41,21 @@ function isAbort(error: unknown) {
     return axios.isCancel(error) || (error instanceof DOMException && error.name === "AbortError");
 }
 
+function responseDataOf(error: unknown) {
+    if (!error || typeof error !== "object") return undefined;
+    const value = error as { responseBody?: unknown; response?: { data?: unknown } };
+    const data = value.responseBody ?? value.response?.data;
+    if (typeof data !== "string") return data;
+    try { return JSON.parse(data); } catch { return data; }
+}
+
 /** 尽量展示上游原始报错：服务错误说明 > 纯文本响应 > 请求失败原因；都拿不到时才用错误码的固定文案。 */
 export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     if (error instanceof ModelExecutionError || isAbort(error)) return error;
     if (axios.isAxiosError(error) && !error.response && error.code === "ERR_NETWORK" && error.config?.url && proxied?.(error.config.url)) return new ModelExecutionError("MODEL_PROXY");
     const response = axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
-    const status = response?.status;
+    const responseData = responseDataOf(error) ?? response?.data;
+    const status = axios.isAxiosError(error) ? response?.status : typeof (error as { statusCode?: unknown })?.statusCode === "number" ? (error as { statusCode: number }).statusCode : response?.status;
     const networkCode = axios.isAxiosError(error) ? error.code : undefined;
     console.warn("Model call failed", { status, code: networkCode, name: error instanceof Error ? error.name : "Error" });
     const message = error instanceof Error ? error.message : "";
@@ -60,7 +69,7 @@ export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     else if (status === 503) code = "MODEL_BUSY";
     else if (networkCode === "ECONNABORTED" || networkCode === "ETIMEDOUT") code = "MODEL_TIMEOUT";
     else if (axios.isAxiosError(error) && !error.response) code = "MODEL_NETWORK";
-    return new ModelExecutionError(code, getModelErrorMessage(response?.data) ?? (axios.isAxiosError(error) ? error.message : undefined));
+    return new ModelExecutionError(code, getModelErrorMessage(responseData) ?? (axios.isAxiosError(error) ? error.message : undefined));
 }
 
 export function assertCallScript(saved: SavedCallScripts, call: ModelRun["call"], capability: ModelCapability) {

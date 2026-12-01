@@ -23,7 +23,7 @@ export const seedanceScripts = [createVideoProtocolScript(
     if (["queued", "running"].includes(state.status)) {
         return { status: "pending" };
     }
-    return { status: "failed" };
+    return { status: "failed", message: state.error?.message || state.error || state.message || state.status_message };
 }`,
         create: String.raw`const endpoint = root + "/contents/generations/tasks";
 const referenceMode = options.mode === "reference" || videos.length > 0 || audios.length > 0;

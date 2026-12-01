@@ -703,7 +703,7 @@ for (const video of videoFixtures) {
                 name: "生成失败是终态，且不返回服务错误正文",
                 input: { taskId: video.taskId || "task-1" },
                 steps: [{ ...video.query, response: video.failed }],
-                result: { status: "failed" },
+                result: { status: "failed", ...(video.id === "openai-video" || video.id === "seedance-video" || video.id === "wan-video" ? { message: "模拟服务错误" } : {}) },
             },
             ...(video.invalid ? [{ name: "拒绝不支持的参考素材", input: video.invalid, steps: [], error: /SCRIPT_/ }] : []),
         ],
@@ -938,4 +938,17 @@ test("Seedance uses the gateway plugin JSON metadata contract", async () => {
 test("Seedance references use public metadata URLs instead of multipart files", async () => {
  const script=builtinCallScripts.find(item=>item.id==="openai-video")!;
  await checkCase(script, { name:"Seedance references", input:{model:"doubao-seedance-2-0-260128",images:[imageUrl],videos:[videoUrl],audios:[audioUrl],options:{mode:"reference"}}, steps:[{method:"post",url:root+"/v1/videos",headers:bearer,data:{model:"doubao-seedance-2-0-260128",prompt:"测试提示词",seconds:6,metadata:{content:[{type:"image_url",image_url:{url:imageUrl},role:"reference_image"},{type:"video_url",video_url:{url:videoUrl},role:"reference_video"},{type:"audio_url",audio_url:{url:audioUrl},role:"reference_audio"}],resolution:"720p",ratio:"16:9",generate_audio:true,watermark:false}},response:{id:"ref-task"}}],result:{id:"ref-task"}});
+});
+
+test("Wan 3.0 uses the same OpenAI video plugin metadata contract", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "Wan 3.0 text-to-video",
+        input: { model: "wan3.0-video" },
+        steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
+            data: { model: "wan3.0-video", prompt: "测试提示词", seconds: 6,
+                metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
+            response: { id: "task-wan", status: "queued" } }],
+        result: { id: "task-wan" },
+    });
 });

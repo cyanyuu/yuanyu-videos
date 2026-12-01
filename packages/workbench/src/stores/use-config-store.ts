@@ -204,7 +204,7 @@ export function normalizeChannelModels(models: ChannelModel[]): ChannelModel[] {
         if (seen.has(model.name)) return false;
         seen.add(model.name);
         return true;
-    }).map((model) => ({ ...model, scriptId: model.scriptId ?? defaultCallScriptId(model.name, model.capability) }));
+    }).map((model) => ({ ...model, scriptId: model.capability === "video" && /^wan3(?:\.0)?(?:-|$)/i.test(model.name) && model.scriptId === "wan-video" ? "openai-video" : model.scriptId ?? defaultCallScriptId(model.name, model.capability) }));
 }
 
 export function createModelGroup({ id = nanoid(), name = "新分组", apiKey = "", hasApiKey = false, models = [] }: Partial<ModelGroup> = {}): ModelGroup {

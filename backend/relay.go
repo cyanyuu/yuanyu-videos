@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yuanyu-studio/backend/internal/common"
 )
 
 var videoPath = regexp.MustCompile(`^/v1/videos/[A-Za-z0-9_-]{1,200}(/content)?$`)
@@ -132,6 +133,25 @@ func (a *App) proxy(c *gin.Context) {
 		if res.StatusCode == http.StatusUnauthorized {
 			response(c, res.StatusCode, gin.H{"error": gin.H{"code": "UPSTREAM_KEY_REJECTED", "message": "Yuanyu API rejected this model API key"}})
 			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		var payload struct {
+			Error struct {
+				Message string `json:"message"`
+				Code    string `json:"code"`
+			} `json:"error"`
+			Message string `json:"message"`
+		}
+		if common.Unmarshal(body, &payload) == nil {
+			message := payload.Error.Message
+			if message == "" {
+				message = payload.Message
+			}
+			if message != "" && len(message) <= 512 {
+				message = strings.ReplaceAll(message, key, "[redacted]")
+				response(c, res.StatusCode, gin.H{"error": gin.H{"code": payload.Error.Code, "message": message}})
+				return
+			}
 		}
 		fail(c, res.StatusCode, "Upstream rejected request; check model, key and account balance")
 		return

@@ -14,7 +14,9 @@ export async function fetchChannelModels(baseUrl: string, apiKey: string, format
             signal,
         });
         if (response.data.error) throw new axios.AxiosError("Model list failed", undefined, response.config, response.request, response);
-        const names = format === "gemini" ? (response.data.models || []).map((item: { name?: string }) => item.name?.replace(/^models\//, "")) : (response.data.data || []).map((item: { id?: string }) => item.id);
+        const list = format === "gemini" ? response.data.models : response.data.data ?? response.data.models;
+        const names = (list || []).map((item: string | { id?: string; name?: string; model?: string }) => typeof item === "string" ? item : item.id ?? item.name ?? item.model)
+            .map((name: string | undefined) => name?.replace(/^models\//, ""));
         return names.filter((name: string | undefined): name is string => Boolean(name)).sort((a: string, b: string) => a.localeCompare(b));
     } catch (error) {
         signal?.throwIfAborted();

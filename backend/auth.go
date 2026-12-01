@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/mail"
@@ -117,42 +118,71 @@ type credentials struct{ Email, Password, Token string }
 type mailMessage struct{ Email, Subject, Text string }
 
 func (a *App) sendMail(m mailMessage) error {
-	if a.cfg.SMTPHost == "" || a.cfg.SMTPFrom == "" {
+	settings, err := a.mailSettings()
+	if err != nil {
+		return err
+	}
+	return deliverMail(settings, m)
+}
+
+func deliverMail(settings mailSettings, m mailMessage) error {
+	if settings.Host == "" || settings.From == "" {
 		return errors.New("mail not configured")
 	}
-	conn, e := net.DialTimeout("tcp", net.JoinHostPort(a.cfg.SMTPHost, a.cfg.SMTPPort), 15*time.Second)
+	from, e := mail.ParseAddress(settings.From)
+	if e != nil || strings.ContainsAny(settings.From, "\r\n") {
+		return errors.New("invalid sender")
+	}
+	recipient, valid := emailAddress(m.Email)
+	if !valid || strings.ContainsAny(m.Subject, "\r\n") {
+		return errors.New("invalid mail headers")
+	}
+	if settings.Security != "tls" && settings.Security != "starttls" {
+		return errors.New("SMTP encryption is required")
+	}
+	conn, e := net.DialTimeout("tcp", net.JoinHostPort(settings.Host, settings.Port), 15*time.Second)
 	if e != nil {
 		return e
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	client, e := smtp.NewClient(conn, a.cfg.SMTPHost)
+	tlsConfig := &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12}
+	if settings.Security == "tls" {
+		secured := tls.Client(conn, tlsConfig)
+		if e = secured.Handshake(); e != nil {
+			return e
+		}
+		conn = secured
+	}
+	client, e := smtp.NewClient(conn, settings.Host)
 	if e != nil {
 		return e
 	}
 	defer client.Close()
-	if ok, _ := client.Extension("STARTTLS"); !ok {
-		return errors.New("SMTP requires STARTTLS")
-	}
-	if e = client.StartTLS(&tls.Config{ServerName: a.cfg.SMTPHost, MinVersion: tls.VersionTLS12}); e != nil {
-		return e
-	}
-	if a.cfg.SMTPUser != "" {
-		if e = client.Auth(smtp.PlainAuth("", a.cfg.SMTPUser, a.cfg.SMTPPassword, a.cfg.SMTPHost)); e != nil {
+	if settings.Security == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			return errors.New("SMTP requires STARTTLS")
+		}
+		if e = client.StartTLS(tlsConfig); e != nil {
 			return e
 		}
 	}
-	if e = client.Mail(a.cfg.SMTPFrom); e != nil {
+	if settings.Username != "" {
+		if e = client.Auth(smtp.PlainAuth("", settings.Username, settings.Password, settings.Host)); e != nil {
+			return e
+		}
+	}
+	if e = client.Mail(from.Address); e != nil {
 		return e
 	}
-	if e = client.Rcpt(m.Email); e != nil {
+	if e = client.Rcpt(recipient); e != nil {
 		return e
 	}
 	w, e := client.Data()
 	if e != nil {
 		return e
 	}
-	_, e = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", a.cfg.SMTPFrom, m.Email, m.Subject, m.Text)
+	_, e = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", from.String(), recipient, mime.QEncoding.Encode("UTF-8", m.Subject), m.Text)
 	if e != nil {
 		return e
 	}
@@ -201,7 +231,8 @@ func (a *App) register(c *gin.Context) {
 	if a.authLimited(c, email) {
 		return
 	}
-	if a.cfg.SMTPHost == "" {
+	settings, mailErr := a.mailSettings()
+	if mailErr != nil || settings.Host == "" || settings.From == "" {
 		fail(c, 503, "Email service not configured")
 		return
 	}
@@ -306,7 +337,8 @@ func (a *App) forgot(c *gin.Context) {
 	if a.authLimited(c, email) {
 		return
 	}
-	if a.cfg.SMTPHost == "" {
+	settings, mailErr := a.mailSettings()
+	if mailErr != nil || settings.Host == "" || settings.From == "" {
 		fail(c, 503, "Email service not configured")
 		return
 	}

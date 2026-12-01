@@ -12,7 +12,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
-import { clampVideoSeconds } from "@workbench/lib/media-size";
+import { clampVideoSeconds, videoSecondsRangeForModel } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -45,7 +45,7 @@ function buildVideoConfig(config: AiConfig, model: string): AiConfig {
     return {
         ...config, model, videoModel: model,
         size: normalizeVideoSizeValue(config.size),
-        videoSeconds: normalizeVideoSeconds(config.videoSeconds),
+        videoSeconds: normalizeVideoSeconds(config.videoSeconds, model),
         vquality: normalizeResolution(config.vquality),
         videoGenerateAudio: String(boolConfig(config.videoGenerateAudio, true)),
         videoWatermark: String(boolConfig(config.videoWatermark, false)),
@@ -53,9 +53,9 @@ function buildVideoConfig(config: AiConfig, model: string): AiConfig {
     };
 }
 
-function normalizeVideoSeconds(value: string) {
+function normalizeVideoSeconds(value: string, model: string) {
     if (String(value) === "-1") return "-1";
-    return clampVideoSeconds(value);
+    return clampVideoSeconds(value, videoSecondsRangeForModel(model));
 }
 
 function normalizeResolution(value: string) {

@@ -177,6 +177,79 @@ func uploadProject(t *testing.T, h http.Handler, id, revision string, cookie *ht
 	return w
 }
 func TestAuthenticationSecurity(t *testing.T) {
+	t.Run("mail configuration protects credentials and applies to account email", func(t *testing.T) {
+		a, _ := fixture(t)
+		a.cfg.SMTPHost = ""
+		h := a.router()
+		admin := User{Email: "mail-admin@example.com", Password: passwordHash("A-private-password-42!"), Verified: true, Admin: true}
+		ordinary := User{Email: "mail-user@example.com", Password: admin.Password, Verified: true}
+		require.NoError(t, a.db.Create(&admin).Error)
+		require.NoError(t, a.db.Create(&ordinary).Error)
+		login := func(email string) *http.Cookie {
+			w := request(t, h, "POST", "/api/auth/local/login", credentials{Email: email, Password: "A-private-password-42!"}, nil)
+			require.Equal(t, 200, w.Code)
+			require.NotEmpty(t, w.Result().Cookies())
+			return w.Result().Cookies()[0]
+		}
+		adminCookie := login(admin.Email)
+		ordinaryCookie := login(ordinary.Email)
+		input := map[string]string{"host": "smtp.example.com", "port": "465", "security": "tls", "username": "sender@example.com", "password": "smtp-authorization-code", "from": "Studio <sender@example.com>", "currentPassword": "wrong"}
+		assert.Equal(t, 401, request(t, h, "GET", "/api/admin/mail", nil, nil).Code)
+		assert.Equal(t, 403, request(t, h, "GET", "/api/admin/mail", nil, ordinaryCookie).Code)
+		assert.Equal(t, 403, request(t, h, "PUT", "/api/admin/mail", input, ordinaryCookie).Code)
+		assert.Equal(t, 403, request(t, h, "POST", "/api/admin/mail/test", input, ordinaryCookie).Code)
+		assert.Equal(t, 403, request(t, h, "PUT", "/api/admin/mail", input, adminCookie).Code)
+		assert.Equal(t, 403, request(t, h, "POST", "/api/admin/mail/test", input, adminCookie).Code)
+		input["currentPassword"] = "A-private-password-42!"
+		w := request(t, h, "PUT", "/api/admin/mail", input, adminCookie)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), input["password"])
+		assert.Contains(t, w.Body.String(), `"passwordConfigured":true`)
+		stored, err := os.ReadFile(filepath.Join(a.cfg.DataDir, "mail-settings.json"))
+		require.NoError(t, err)
+		assert.NotContains(t, string(stored), input["password"])
+		assert.NotContains(t, string(stored), input["username"])
+		restarted := newApp(a.cfg, a.db)
+		settings, err := restarted.mailSettings()
+		require.NoError(t, err)
+		assert.Equal(t, input["password"], settings.Password)
+		assert.Equal(t, "tls", settings.Security)
+		input["password"] = ""
+		assert.Equal(t, 200, request(t, h, "PUT", "/api/admin/mail", input, adminCookie).Code)
+		settings, err = a.mailSettings()
+		require.NoError(t, err)
+		assert.Equal(t, "smtp-authorization-code", settings.Password)
+		input["host"] = "other.example.com"
+		assert.Equal(t, 400, request(t, h, "PUT", "/api/admin/mail", input, adminCookie).Code)
+		assert.Equal(t, 400, request(t, h, "POST", "/api/admin/mail/test", input, adminCookie).Code)
+		input["host"] = "smtp.example.com"
+		input["security"] = "none"
+		assert.Equal(t, 400, request(t, h, "PUT", "/api/admin/mail", input, adminCookie).Code)
+		input["security"] = "tls"
+		input["recipient"] = "not-an-email"
+		assert.Equal(t, 400, request(t, h, "POST", "/api/admin/mail/test", input, adminCookie).Code)
+		payload, err := common.Marshal(input)
+		require.NoError(t, err)
+		crossOrigin := httptest.NewRequest("PUT", "/api/admin/mail", bytes.NewReader(payload))
+		crossOrigin.Header.Set("Origin", "https://other.example.com")
+		crossOrigin.Header.Set("Content-Type", "application/json")
+		crossOrigin.Header.Set("X-Requested-With", "YuanyuStudio")
+		crossOrigin.AddCookie(adminCookie)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, crossOrigin)
+		assert.Equal(t, 403, w.Code)
+		w = request(t, h, "POST", "/api/auth/local/register", credentials{Email: "new-mail-user@example.com", Password: "A-private-password-42!"}, nil)
+		require.Equal(t, 202, w.Code, w.Body.String())
+		assert.Len(t, a.mail, 1)
+		w = request(t, h, "POST", "/api/auth/local/forgot", credentials{Email: ordinary.Email}, nil)
+		require.Equal(t, 202, w.Code, w.Body.String())
+		assert.Len(t, a.mail, 2)
+		require.NoError(t, os.WriteFile(filepath.Join(a.cfg.DataDir, "mail-settings.json"), []byte(`"corrupted"`), 0600))
+		assert.Equal(t, 503, request(t, h, "GET", "/api/admin/mail", nil, adminCookie).Code)
+		assert.Equal(t, 503, request(t, h, "POST", "/api/auth/local/forgot", credentials{Email: ordinary.Email}, nil).Code)
+		_, err = a.mailSettings()
+		assert.Error(t, err)
+	})
 	t.Run("API keys are encrypted at rest and isolated by account", func(t *testing.T) {
 		a, _ := fixture(t)
 		h := a.router()

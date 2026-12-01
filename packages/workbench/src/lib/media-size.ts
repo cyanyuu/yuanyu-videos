@@ -46,6 +46,14 @@ export const videoRatioOptions = [
 export const VIDEO_SECONDS_MIN = 4;
 export const VIDEO_SECONDS_MAX = 30;
 
+export type VideoSecondsRange = { min: number; max: number; defaultValue: number };
+
+export function videoSecondsRangeForModel(model: string | undefined): VideoSecondsRange {
+    return /(?:^|::)wan3(?:\.0)?(?:[-_]|$)/i.test(model || "")
+        ? { min: 2, max: 30, defaultValue: 5 }
+        : { min: VIDEO_SECONDS_MIN, max: VIDEO_SECONDS_MAX, defaultValue: 6 };
+}
+
 export function normalizeMediaScale(value: string | undefined) {
     const scale = String(value || "").trim().toLowerCase();
     if (scale === "2k" || scale === "2048") return "2k";
@@ -113,9 +121,9 @@ export function readMediaDimensions(size: string, scale: string, ratio: string) 
     return parsePixelSize(computed) || { width: 0, height: 0 };
 }
 
-export function clampVideoSeconds(value: string) {
-    const seconds = Math.floor(Number(value) || 6);
-    return String(Math.max(VIDEO_SECONDS_MIN, Math.min(VIDEO_SECONDS_MAX, seconds)));
+export function clampVideoSeconds(value: string, range = videoSecondsRangeForModel(undefined)) {
+    const seconds = Math.floor(Number(value) || range.defaultValue);
+    return String(Math.max(range.min, Math.min(range.max, seconds)));
 }
 
 export function parseVideoResolution(value: string | undefined) {

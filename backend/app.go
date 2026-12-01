@@ -35,6 +35,7 @@ type Config struct {
 	Projects                                               int
 	UserBytes, TotalBytes, ImageBytes, VideoBytes, MinFree int64
 	SMTPHost, SMTPPort, SMTPUser, SMTPPassword, SMTPFrom   string
+	SMTPSecurity                                           string
 	APIKeyEncryptionKey                                    []byte
 }
 
@@ -54,6 +55,7 @@ func number(k string, d int64) int64 {
 func configuration() (Config, error) {
 	c := Config{Origin: env("APP_ORIGIN", "http://localhost:3000"), Address: ":" + env("PORT", "8080"), Driver: env("DATABASE_DRIVER", "sqlite"), DSN: env("DATABASE_DSN", "data/studio.db"), DataDir: env("DATA_DIR", "data"), Development: os.Getenv("DEVELOPMENT") == "true", Projects: int(number("MAX_CLOUD_PROJECTS", 5)), UserBytes: number("USER_STORAGE_MB", 50) << 20, TotalBytes: number("TOTAL_STORAGE_GB", 30) << 30, ImageBytes: number("IMAGE_MAX_MB", 20) << 20, VideoBytes: number("VIDEO_MAX_MB", 50) << 20, MinFree: number("MIN_FREE_DISK_GB", 20) << 30, SMTPHost: os.Getenv("SMTP_HOST"), SMTPPort: env("SMTP_PORT", "587"), SMTPUser: os.Getenv("SMTP_USER"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: os.Getenv("SMTP_FROM")}
 	c.PasswordBlocklist = os.Getenv("PASSWORD_BLOCKLIST_FILE")
+	c.SMTPSecurity = env("SMTP_SECURITY", "starttls")
 	encodedKey := strings.TrimSpace(os.Getenv("API_KEY_ENCRYPTION_KEY"))
 	key, err := base64.StdEncoding.DecodeString(encodedKey)
 	if err != nil || len(key) != 32 {
@@ -149,6 +151,7 @@ type throttleEntry struct {
 	until time.Time
 }
 type App struct {
+	mailMu        sync.Mutex
 	temporaryMu   sync.Mutex
 	temporaryWake chan struct{}
 	cfg           Config
@@ -336,6 +339,9 @@ func (a *App) router() *gin.Engine {
 	admin.POST("/users/:id", a.manageUser)
 	admin.GET("/temporary-media", a.getTemporarySettings)
 	admin.PUT("/temporary-media", a.saveTemporarySettings)
+	admin.GET("/mail", a.getMailSettings)
+	admin.PUT("/mail", a.saveMailSettings)
+	admin.POST("/mail/test", a.testMailSettings)
 	cloud := api.Group("/cloud", a.authenticated(), func(c *gin.Context) {
 		if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(currentUser(c).ID), 10) {
 			fail(c, 409, "Account changed; reload this page")

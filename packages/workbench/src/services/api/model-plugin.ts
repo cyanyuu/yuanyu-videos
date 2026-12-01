@@ -114,7 +114,6 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
             },
         });
     } catch (error) {
-        if (args.tools) throw error;
         throw toModelError(error, host.proxied);
     }
 }

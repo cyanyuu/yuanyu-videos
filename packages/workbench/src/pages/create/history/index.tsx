@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Dialog } from "radix-ui";
-import { Plus } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { useCreateSessionStore } from "@workbench/stores/use-create-session-store";
@@ -17,7 +18,12 @@ export default function CreateHistoryPage() {
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [deleteIds, setDeleteIds] = useState<string[]>([]);
     const [removing, setRemoving] = useState(false);
+    const [query, setQuery] = useState("");
     const target = sessions.find((session) => session.id === deleteIds[0]);
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const filteredSessions = normalizedQuery
+        ? sessions.filter((session) => (session.title || "新对话").toLocaleLowerCase().includes(normalizedQuery))
+        : sessions;
 
     useEffect(() => { void useCreateSessionStore.getState().load(); }, []);
 
@@ -65,9 +71,16 @@ export default function CreateHistoryPage() {
                     <Button type="button" size="sm" onClick={() => navigate("/")}><Plus className="size-4" />新建对话</Button>
                 </div>
             </header>
-            {hydrated && sessions.length ? <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {sessions.map((session) => <SessionCard key={session.id} session={session} selected={selectedIds.includes(session.id)} onToggle={toggleSelected} onRename={rename} onDelete={(item) => setDeleteIds([item.id])} />)}
-            </div> : hydrated ? <div className="mt-6 rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">还没有创作对话</div> : null}
+            {hydrated && sessions.length ? <>
+                <div className="relative mt-6 max-w-md">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                    <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索对话名称" aria-label="搜索对话名称" className="pr-9 pl-9" />
+                    {query ? <Button type="button" variant="ghost" size="icon-xs" aria-label="清除搜索" className="absolute right-2 top-1/2 -translate-y-1/2" onClick={() => setQuery("")}><X className="size-4" /></Button> : null}
+                </div>
+                {filteredSessions.length ? <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                    {filteredSessions.map((session) => <SessionCard key={session.id} session={session} selected={selectedIds.includes(session.id)} onToggle={toggleSelected} onRename={rename} onDelete={(item) => setDeleteIds([item.id])} />)}
+                </div> : <div className="mt-4 rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">没有匹配的创作对话</div>}
+            </> : hydrated ? <div className="mt-6 rounded-xl border border-dashed border-border px-6 py-16 text-center text-sm text-muted-foreground">还没有创作对话</div> : null}
         </div>
         <Dialog.Root open={deleteIds.length > 0} onOpenChange={(open) => { if (!open) closeDelete(); }}>
             <Dialog.Portal>

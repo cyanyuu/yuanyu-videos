@@ -34,17 +34,25 @@ func billingQuantity(key string, value any) error {
 	}
 	number, ok := value.(json.Number)
 	if !ok {
-		return errors.New("Invalid generation quantity")
+		return errors.New("Invalid generation quantity: " + key)
 	}
 	n, e := strconv.ParseInt(string(number), 10, 64)
 	if e != nil || n < minimum || n > maximum {
-		return errors.New("Generation quantity out of range")
+		return errors.New("Generation quantity out of range: " + key)
 	}
 	return nil
 }
 func billingFields(value any) error {
 	switch v := value.(type) {
 	case map[string]any:
+		// Tool definitions contain JSON Schema objects whose property names can
+		// match billing fields (for example, a video tool's `seconds` property).
+		// They describe arguments and are not submitted quantities.
+		if schemaType, ok := v["type"].(string); ok && (schemaType == "object" || schemaType == "array" || schemaType == "string" || schemaType == "number" || schemaType == "integer" || schemaType == "boolean") {
+			if _, hasProperties := v["properties"]; hasProperties || schemaType != "object" {
+				return nil
+			}
+		}
 		for key, child := range v {
 			if e := billingQuantity(key, child); e != nil {
 				return e

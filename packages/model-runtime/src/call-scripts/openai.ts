@@ -189,7 +189,7 @@ function unwrap(payload) {
 if (taskId) {
     const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
     if (state.status === "failed" || state.status === "cancelled") {
-        return { status: "failed" };
+        return { status: "failed", message: state.error?.message || state.error || state.message || state.status_message };
     }
     const url =
         state.video_url ||
@@ -214,7 +214,7 @@ if (taskId) {
     return { status: "pending" };
 }
 // 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
-if (/seedance|seedence/i.test(model)) {
+if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
     const content = [];
     for (const [sources, type] of [[images, "image"], [videos, "video"], [audios, "audio"]]) {
         for (const [index, source] of sources.entries()) {

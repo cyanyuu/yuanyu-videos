@@ -22,7 +22,7 @@ export const wanScripts = [createVideoProtocolScript(
     if (["PENDING", "RUNNING"].includes(state.output?.task_status)) {
         return { status: "pending" };
     }
-    return { status: "failed" };
+    return { status: "failed", message: state.output?.message || state.output?.error_message || state.message || state.error };
 }`,
         create: String.raw`const frames = model.includes("-kf2v");
 const speech = model.includes("-s2v");
