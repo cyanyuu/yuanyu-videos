@@ -348,7 +348,10 @@ func (a *App) serveTemporaryMedia(c *gin.Context) {
 		}
 		defer file.Close()
 		c.Header("Content-Type", asset.Type)
-		c.Header("Content-Disposition", "attachment")
+		// Upstream model services fetch this URL as media input. An attachment
+		// disposition can make URL validators reject an otherwise valid image.
+		c.Header("Content-Disposition", "inline")
+		c.Header("Cache-Control", "public, max-age=3600")
 		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 		http.ServeContent(c.Writer, c.Request, "reference", time.Time{}, file)
 		return
