@@ -17,6 +17,7 @@
     "lint:plugins": "eslint \"plugins/*/src/**/*.{ts,tsx}\"",
     "lint:boundaries": "eslint packages/shared/src",
     "dev:web": "pnpm --dir apps/web dev",
+    "dev:backend": "node scripts/start-backend.mjs",
     "build:web": "pnpm --dir apps/web build",
     "dev:desktop": "pnpm --filter @infinite-canvas/desktop dev",
     "build:desktop": "pnpm --filter @infinite-canvas/desktop build"
