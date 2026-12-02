@@ -215,6 +215,7 @@ if (taskId) {
 }
 // 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
 if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
+    const isWan3 = /^wan3(?:\.0)?(?:-|$)/i.test(model);
     const content = [];
     for (const [sources, type] of [[images, "image"], [videos, "video"], [audios, "audio"]]) {
         for (const [index, source] of sources.entries()) {
@@ -228,18 +229,39 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
             content.push(item);
         }
     }
-    const created = unwrap(await utils.http.post("/videos", {
+    const referencePrompt = isWan3 && content.length && options.mode === "reference"
+        ? "\n请严格参考并使用素材：" + content.filter((item) => item.role === "reference_image").map((_, index) => `图${index + 1}`).join("、") + "。"
+        : "";
+    const media = isWan3 ? content.map((item) => ({
+        type: item.role,
+        url: item[item.type === "image_url" ? "image_url" : item.type === "video_url" ? "video_url" : "audio_url"].url,
+    })) : undefined;
+    const payload = {
         model,
-        prompt,
-        seconds: Number(options.seconds),
+        prompt: prompt + referencePrompt,
+        seconds: isWan3 ? options.seconds : Number(options.seconds),
+        ...(isWan3 ? {
+            size: options.size || "1280x720",
+            ...(media?.length ? { media } : {}),
+            parameters: {
+                resolution: options.resolution,
+                ratio: options.ratio,
+                duration: Number(options.seconds),
+                audio: options.generateAudio,
+                prompt_extend: false,
+            },
+        } : {}),
         metadata: {
             content,
-            resolution: options.resolution,
-            ratio: options.ratio,
-            generate_audio: options.generateAudio,
-            watermark: options.watermark,
+            ...(isWan3 ? { watermark: options.watermark } : {
+                resolution: options.resolution,
+                ratio: options.ratio,
+                generate_audio: options.generateAudio,
+                watermark: options.watermark,
+            }),
         },
-    }));
+    };
+    const created = unwrap(await utils.http.post("/videos", payload));
     return { id: created.id };
 }
 // 标准 Videos 仅上传一个 input_reference 文件；多素材请选对应协议。

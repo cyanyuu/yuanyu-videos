@@ -26,7 +26,9 @@ export const wanScripts = [createVideoProtocolScript(
 }`,
         create: String.raw`const frames = model.includes("-kf2v");
 const speech = model.includes("-s2v");
-const media = model.startsWith("wan3.") || /^wan2\.7-(i2v|r2v)(-|$)/.test(model);
+// Wan R2V models use the multi-media input even when they are not versioned
+// as 2.7 or 3.0 (for example, wan2.6-r2v).
+const media = model.startsWith("wan3.") || /^wan(?:\d+(?:\.\d+)?)-r2v(?:-|$)/.test(model) || /^wan2\.7-i2v(?:-|$)/.test(model);
 const service = frames || speech ? "image2video" : "video-generation";
 const input = { prompt };
 const parameters = {

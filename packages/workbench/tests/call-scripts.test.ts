@@ -752,6 +752,11 @@ const wanModes = [
         parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
     },
     {
+        model: "wan2.6-r2v", images: [imageUrl], service: "video-generation",
+        input: { prompt: "测试提示词", media: [{ type: "reference_image", url: imageUrl }] },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+    },
+    {
         model: "wan2.7-t2v", audios: [audioUrl], service: "video-generation",
         input: { prompt: "测试提示词", audio_url: audioUrl },
         parameters: { resolution: "720P", ratio: "16:9", duration: 6 },
@@ -940,15 +945,30 @@ test("Seedance references use public metadata URLs instead of multipart files", 
  await checkCase(script, { name:"Seedance references", input:{model:"doubao-seedance-2-0-260128",images:[imageUrl],videos:[videoUrl],audios:[audioUrl],options:{mode:"reference"}}, steps:[{method:"post",url:root+"/v1/videos",headers:bearer,data:{model:"doubao-seedance-2-0-260128",prompt:"测试提示词",seconds:6,metadata:{content:[{type:"image_url",image_url:{url:imageUrl},role:"reference_image"},{type:"video_url",video_url:{url:videoUrl},role:"reference_video"},{type:"audio_url",audio_url:{url:audioUrl},role:"reference_audio"}],resolution:"720p",ratio:"16:9",generate_audio:true,watermark:false}},response:{id:"ref-task"}}],result:{id:"ref-task"}});
 });
 
-test("Wan 3.0 uses the same OpenAI video plugin metadata contract", async () => {
+test("Wan 3.0 uses the documented video parameters and reference prompt numbering", async () => {
     const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
     await checkCase(script, {
         name: "Wan 3.0 text-to-video",
         input: { model: "wan3.0-video" },
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
-            data: { model: "wan3.0-video", prompt: "测试提示词", seconds: 6,
-                metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
+            data: { model: "wan3.0-video", prompt: "测试提示词", seconds: "6", size: "1280x720",
+                parameters: { resolution: "720p", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
+                metadata: { content: [], watermark: false } },
             response: { id: "task-wan", status: "queued" } }],
         result: { id: "task-wan" },
+    });
+    await checkCase(script, {
+        name: "Wan 3.0 reference images are submitted as reference_image with matching prompt labels",
+        input: { model: "wan3.0-video", images: [imageUrl, lastImageUrl], options: { mode: "reference" } },
+        steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
+            data: { model: "wan3.0-video", prompt: "测试提示词\n请严格参考并使用素材：图1、图2。", seconds: "6", size: "1280x720",
+                media: [{ type: "reference_image", url: imageUrl }, { type: "reference_image", url: lastImageUrl }],
+                parameters: { resolution: "720p", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
+                metadata: { content: [
+                    { type: "image_url", image_url: { url: imageUrl }, role: "reference_image" },
+                    { type: "image_url", image_url: { url: lastImageUrl }, role: "reference_image" },
+                ], watermark: false } },
+            response: { id: "task-wan-ref", status: "queued" } }],
+        result: { id: "task-wan-ref" },
     });
 });

@@ -70,9 +70,10 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
 }
 
 function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>): NodeGenerationContext {
-    const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
+    const inputByNodeId = new Map<string, NodeGenerationResourceInput[]>();
+    for (const input of inputs) inputByNodeId.set(input.nodeId, flattenGenerationInputs([input]));
     const selectedInputs: NodeGenerationResourceInput[] = [];
-    const labelByNodeId = new Map<string, string>();
+    const labelByResource = new Map<string, string>();
     const textBlocks: string[] = [];
     const signals: AbortSignal[] = [];
     const counts = { image: 0, video: 0, audio: 0, text: 0 };
@@ -85,11 +86,12 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
         }
         const input = inputByNodeId.get(token.nodeId);
         if (input) {
-            const labels = flattenGenerationInputs([input]).map((resource) => {
-                let label = labelByNodeId.get(resource.nodeId);
+            const labels = input.map((resource) => {
+                const resourceKey = generationResourceKey(resource);
+                let label = labelByResource.get(resourceKey);
                 if (!label) {
                     label = generationLabel(resource.type, counts[resource.type]++);
-                    labelByNodeId.set(resource.nodeId, label);
+                    labelByResource.set(resourceKey, label);
                     signals.push(resource.signal);
                     if (resource.type === "text") textBlocks.push(textBlock(label, resource.text || ""));
                     else selectedInputs.push(resource);
@@ -130,16 +132,31 @@ export function buildNodeGenerationInputs(nodeId: string, nodes: readonly Readon
 
 function flattenGenerationInputs(inputs: NodeGenerationInput[]) {
     const resources = inputs.flatMap((input) => (input.type === "group" ? input.children : [input]));
-    return [...new Map(resources.map((input) => [input.nodeId, input])).values()];
+    return [...new Map(resources.map((input) => [generationResourceKey(input), input])).values()];
 }
 
 function readNodeGenerationResource(node: ReadonlyCanvasNode, mode: "render" | "execute", binding?: ScopeBinding): NodeGenerationResourceInput[] {
+    if (node.type === CanvasNodeType.Image && (node.metadata?.images?.length || 0) > 1) {
+        return (node.metadata?.images || []).flatMap((image) => {
+            const resource = readNodeResource(node, mode, binding, image.id);
+            return resource?.kind === "image" && (resource.storageKey || resource.url)
+                ? [{ nodeId: node.id, signal: resource.signal, type: "image" as const, title: node.title, image: { id: `${node.id}:${image.id}`, name: `${node.title || node.id}.png`, type: image.mimeType || node.metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey } }]
+                : [];
+        });
+    }
     const resource = readNodeResource(node, mode, binding);
     if (resource?.kind === "image" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "image", title: node.title, image: { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey } }];
     if (resource?.kind === "video" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "video", title: node.title, video: { id: node.id, name: `${node.title || node.id}.mp4`, type: node.metadata?.mimeType || "video/mp4", url: resource.url, storageKey: resource.storageKey, bytes: node.metadata?.bytes, width: node.metadata?.naturalWidth, height: node.metadata?.naturalHeight, durationMs: node.metadata?.durationMs } }];
     if (resource?.kind === "audio" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "audio", title: node.title, audio: { id: node.id, name: `${node.title || node.id}.mp3`, type: node.metadata?.mimeType || "audio/mpeg", url: resource.url, storageKey: resource.storageKey, durationMs: node.metadata?.durationMs } }];
     if (resource?.kind === "text" && resource.text) return [{ nodeId: node.id, signal: resource.signal, type: "text", title: node.title, text: resource.text }];
     return [];
+}
+
+function generationResourceKey(input: NodeGenerationResourceInput) {
+    if (input.type === "image") return `${input.nodeId}:image:${input.image?.id || input.image?.storageKey || input.image?.dataUrl}`;
+    if (input.type === "video") return `${input.nodeId}:video:${input.video?.storageKey || input.video?.url}`;
+    if (input.type === "audio") return `${input.nodeId}:audio:${input.audio?.storageKey || input.audio?.url}`;
+    return `${input.nodeId}:text:${input.text}`;
 }
 
 export function buildNodeResponseMessages(context: NodeGenerationContext): AiTextMessage[] {

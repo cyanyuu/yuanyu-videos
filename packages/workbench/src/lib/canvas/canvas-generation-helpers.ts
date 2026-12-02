@@ -131,6 +131,14 @@ export function isGenerationCanceled(error: unknown) {
 
 export function sourceNodeReferenceImages(node: CanvasNodeData | null, binding?: ScopeBinding) {
     if (!node) return [];
+    if (node.type === CanvasNodeType.Image && (node.metadata?.images?.length || 0) > 1) {
+        return (node.metadata?.images || []).flatMap((image) => {
+            const resource = readNodeResource(node, "execute", binding, image.id);
+            return resource?.kind === "image" && (resource.storageKey || resource.url)
+                ? [{ id: `${node.id}:${image.id}`, name: `${node.title || node.id}.png`, type: image.mimeType || node.metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey }]
+                : [];
+        });
+    }
     const resource = readNodeResource(node, "execute", binding);
     if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) return [];
     return [
