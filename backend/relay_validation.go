@@ -32,11 +32,16 @@ func billingQuantity(key string, value any) error {
 	if value == nil {
 		return nil
 	}
-	number, ok := value.(json.Number)
-	if !ok {
+	var raw string
+	switch number := value.(type) {
+	case json.Number:
+		raw = string(number)
+	case string:
+		raw = number
+	default:
 		return errors.New("Invalid generation quantity: " + key)
 	}
-	n, e := strconv.ParseInt(string(number), 10, 64)
+	n, e := strconv.ParseInt(raw, 10, 64)
 	if e != nil || n < minimum || n > maximum {
 		return errors.New("Generation quantity out of range: " + key)
 	}

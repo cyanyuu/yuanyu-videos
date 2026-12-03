@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
 import type { CallScript } from "@infinite-canvas/shared/models";
+import { resolveChannelCallScriptId } from "@workbench/lib/model-utils";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
 // 协议依据与测试范围见 apps/docs/content/docs/development/call-scripts.mdx「输入输出测试」。
@@ -703,7 +704,7 @@ for (const video of videoFixtures) {
                 name: "生成失败是终态，且不返回服务错误正文",
                 input: { taskId: video.taskId || "task-1" },
                 steps: [{ ...video.query, response: video.failed }],
-                result: { status: "failed", ...(video.id === "openai-video" || video.id === "seedance-video" || video.id === "wan-video" ? { message: "模拟服务错误" } : {}) },
+                result: { status: "failed", ...(video.id === "openai-video" || video.id === "openai-multimodal-video" || video.id === "seedance-video" || video.id === "wan-video" ? { message: "模拟服务错误" } : {}) },
             },
             ...(video.invalid ? [{ name: "拒绝不支持的参考素材", input: video.invalid, steps: [], error: /SCRIPT_/ }] : []),
         ],
@@ -902,6 +903,11 @@ test("每个内置脚本都有独立输入输出样例，且 ID 不重复", () =
     assert.deepEqual(covered, actual, "新增或移除内置脚本时，需要同步维护测试样例");
 });
 
+test("Wan 3.0 uses the Yuanyu API Videos-compatible call script only on that host", () => {
+    assert.equal(resolveChannelCallScriptId("wan3.0-video", "video", "https://yuanyuapi.cyanyuu.com/v1", "wan-video"), "openai-video");
+    assert.equal(resolveChannelCallScriptId("wan3.0-video", "video", "https://api.aliyun.com", "wan-video"), "wan-video");
+});
+
 for (const fixture of fixtures) {
     const script = builtinCallScripts.find((item) => item.id === fixture.id)!;
     test(`${script.name} [${fixture.id}]`, async (context) => {
@@ -933,16 +939,66 @@ test("Seedance uses the gateway plugin JSON metadata contract", async () => {
         name: "Seedance text-to-video",
         input: { model: "doubao-seedance-2-0-260128" },
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
-            data: { model: "doubao-seedance-2-0-260128", prompt: "测试提示词", seconds: 6,
+            data: { model: "doubao-seedance-2-0-260128", prompt: "测试提示词", seconds: "6",
                 metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
             response: { id: "task-seedance", status: "queued" } }],
         result: { id: "task-seedance" },
     });
+    await checkCase(script, {
+        name: "Seedance metadata.url completion",
+        input: { model: "doubao-seedance-2-0-260128", taskId: "task-seedance" },
+        steps: [{ method: "get", url: root + "/v1/videos/task-seedance", headers: bearer, response: { status: "completed", metadata: { url: videoUrl } } }],
+        result: { status: "completed", result: { url: videoUrl } },
+    });
 });
 
 test("Seedance references use public metadata URLs instead of multipart files", async () => {
- const script=builtinCallScripts.find(item=>item.id==="openai-video")!;
- await checkCase(script, { name:"Seedance references", input:{model:"doubao-seedance-2-0-260128",images:[imageUrl],videos:[videoUrl],audios:[audioUrl],options:{mode:"reference"}}, steps:[{method:"post",url:root+"/v1/videos",headers:bearer,data:{model:"doubao-seedance-2-0-260128",prompt:"测试提示词",seconds:6,metadata:{content:[{type:"image_url",image_url:{url:imageUrl},role:"reference_image"},{type:"video_url",video_url:{url:videoUrl},role:"reference_video"},{type:"audio_url",audio_url:{url:audioUrl},role:"reference_audio"}],resolution:"720p",ratio:"16:9",generate_audio:true,watermark:false}},response:{id:"ref-task"}}],result:{id:"ref-task"}});
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "Seedance model reference image",
+        input: { model: "doubao-seedance-2-0-260128", images: [imageUrl], videos: [videoUrl], audios: [audioUrl], options: { mode: "reference" } },
+        steps: [{
+            method: "post",
+            url: root + "/v1/videos",
+            headers: bearer,
+            data: {
+                model: "doubao-seedance-2-0-260128",
+                prompt: "测试提示词\n请以参考图作为主要视觉依据，并按提示词描述的动作和场景生成。",
+                seconds: "6",
+                images: [imageUrl],
+                metadata: {
+                    content: [
+                        { type: "video_url", video_url: { url: videoUrl }, role: "reference_video" },
+                        { type: "audio_url", audio_url: { url: audioUrl }, role: "reference_audio" },
+                    ],
+                    resolution: "720p",
+                    ratio: "16:9",
+                    generate_audio: true,
+                    watermark: false,
+                },
+            },
+            response: { id: "ref-task" },
+        }],
+        result: { id: "ref-task" },
+    });
+    await checkCase(script, {
+        name: "Seedance D1 uses the reference-image request path",
+        input: { model: "seedanceD1", images: [imageUrl], options: { mode: "reference" } },
+        steps: [{
+            method: "post",
+            url: root + "/v1/videos",
+            headers: bearer,
+            data: {
+                model: "seedanceD1",
+                prompt: "测试提示词\n请以参考图作为主要视觉依据，并按提示词描述的动作和场景生成。",
+                seconds: "6",
+                images: [imageUrl],
+                metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false },
+            },
+            response: { id: "ref-d1" },
+        }],
+        result: { id: "ref-d1" },
+    });
 });
 
 test("Wan 3.0 uses the documented video parameters and reference prompt numbering", async () => {
@@ -952,7 +1008,7 @@ test("Wan 3.0 uses the documented video parameters and reference prompt numberin
         input: { model: "wan3.0-video" },
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
             data: { model: "wan3.0-video", prompt: "测试提示词", seconds: "6", size: "1280x720",
-                parameters: { resolution: "720p", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
+                parameters: { resolution: "720P", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
                 metadata: { content: [], watermark: false } },
             response: { id: "task-wan", status: "queued" } }],
         result: { id: "task-wan" },
@@ -963,12 +1019,46 @@ test("Wan 3.0 uses the documented video parameters and reference prompt numberin
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
             data: { model: "wan3.0-video", prompt: "测试提示词\n请严格参考并使用素材：图1、图2。", seconds: "6", size: "1280x720",
                 media: [{ type: "reference_image", url: imageUrl }, { type: "reference_image", url: lastImageUrl }],
-                parameters: { resolution: "720p", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
-                metadata: { content: [
-                    { type: "image_url", image_url: { url: imageUrl }, role: "reference_image" },
-                    { type: "image_url", image_url: { url: lastImageUrl }, role: "reference_image" },
-                ], watermark: false } },
+                parameters: { resolution: "720P", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
+                metadata: { content: [], watermark: false } },
             response: { id: "task-wan-ref", status: "queued" } }],
         result: { id: "task-wan-ref" },
+    });
+});
+
+test("Videos task query preserves nested moderation failures", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "nested fail_to_fetch_task response",
+        input: { model: "wan3.0-t2v", taskId: "task-1" },
+        steps: [{
+            method: "get",
+            url: root + "/v1/videos/task-1",
+            headers: bearer,
+            response: {
+                code: "fail_to_fetch_task",
+                message: JSON.stringify({
+                    error: "sensitiveContentDetected,PrivacyInformation",
+                    message: "The request failed because content[0] may contain a real person.",
+                }),
+            },
+        }],
+        result: { status: "failed", message: "The request failed because content[0] may contain a real person." },
+    });
+});
+
+test("Video task creation accepts a Seedance task_id receipt", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "Seedance task_id and metadata.url",
+        input: { model: "doubao-seedance-2-0-260128" },
+        steps: [{
+            method: "post",
+            url: root + "/v1/videos",
+            headers: bearer,
+            data: { model: "doubao-seedance-2-0-260128", prompt: "测试提示词", seconds: "6", metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
+            response: { task_id: "task-seedance" },
+        }],
+        result: { id: "task-seedance" },
     });
 });

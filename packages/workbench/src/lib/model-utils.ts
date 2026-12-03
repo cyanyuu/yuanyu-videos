@@ -27,6 +27,13 @@ export function defaultCallScriptId(name: string, capability: ModelCapability) {
     return `openai-${capability}`;
 }
 
+export function resolveChannelCallScriptId(name: string, capability: ModelCapability, baseUrl: string, scriptId?: string) {
+    let hostname = "";
+    try { hostname = new URL(baseUrl).hostname.toLowerCase(); } catch {}
+    if (hostname === "yuanyuapi.cyanyuu.com" && capability === "video" && /^wan3(?:\.0)?(?:-|$)/i.test(name)) return "openai-video";
+    return scriptId ?? defaultCallScriptId(name, capability);
+}
+
 /**
  * 为手动添加和拉取的模型生成初始配置。
  */

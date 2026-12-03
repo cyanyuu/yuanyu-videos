@@ -8,7 +8,7 @@ import { toast } from "sonner";
 
 import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
-import { defaultCallScriptId } from "@workbench/lib/model-utils";
+import { defaultCallScriptId, resolveChannelCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { listCallScripts } from "./use-call-script-store";
@@ -151,7 +151,7 @@ export function getModelConfigIssue(config: AiConfig, value: string, scripts: Ca
     const decoded = decodeGroupModel(value);
     const name = modelOptionName(value);
     const { channel, group, model } = findGroupModel(config, value) || {};
-    const scriptId = requestedScriptId ?? (model && (model.scriptId ?? defaultCallScriptId(model.name, model.capability)));
+    const scriptId = requestedScriptId ?? (channel && model && resolveChannelCallScriptId(model.name, model.capability, channel.baseUrl, model.scriptId));
     const script = scripts.find((item) => item.id === scriptId);
     let reason: string;
     if (!value) reason = "modelRequired";
@@ -204,7 +204,7 @@ export function normalizeChannelModels(models: ChannelModel[]): ChannelModel[] {
         if (seen.has(model.name)) return false;
         seen.add(model.name);
         return true;
-    }).map((model) => ({ ...model, scriptId: model.capability === "video" && /^wan3(?:\.0)?(?:-|$)/i.test(model.name) && model.scriptId === "wan-video" ? "openai-video" : model.scriptId ?? defaultCallScriptId(model.name, model.capability) }));
+    }).map((model) => ({ ...model, scriptId: model.scriptId ?? defaultCallScriptId(model.name, model.capability) }));
 }
 
 export function createModelGroup({ id = nanoid(), name = "新分组", apiKey = "", hasApiKey = false, models = [] }: Partial<ModelGroup> = {}): ModelGroup {
@@ -212,7 +212,21 @@ export function createModelGroup({ id = nanoid(), name = "新分组", apiKey = "
 }
 
 export function createModelChannel({ id = nanoid(), name = "新渠道", baseUrl = "", groups = [] }: Partial<ModelChannel> = {}): ModelChannel {
-    return { id, name, baseUrl, groups: groups.map(createModelGroup) };
+    return {
+        id,
+        name,
+        baseUrl,
+        groups: groups.map((group) => {
+            const normalized = createModelGroup(group);
+            return {
+                ...normalized,
+                models: normalized.models.map((model) => ({
+                    ...model,
+                    scriptId: resolveChannelCallScriptId(model.name, model.capability, baseUrl, model.scriptId),
+                })),
+            };
+        }),
+    };
 }
 
 export function encodeGroupModel(groupId: string, model: string) {
@@ -251,7 +265,7 @@ export function resolveModelRequestConfig(config: AiConfig, value: string, reque
     const issue = getModelConfigIssue(config, value, undefined, requestedScriptId);
     if (issue) throw new Error(issue.message);
     const { channel, group, model } = findGroupModel(config, value)!;
-    const scriptId = requestedScriptId ?? model!.scriptId ?? defaultCallScriptId(model!.name, model!.capability);
+    const scriptId = requestedScriptId ?? resolveChannelCallScriptId(model!.name, model!.capability, channel.baseUrl, model!.scriptId);
     const callScript = listCallScripts().find((item) => item.id === scriptId)!;
     return {
         groupId: group.id,

@@ -170,7 +170,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         if (request?.webVideoSubmissionId === submissionId) request.webVideoSubmissionId = undefined;
         setGenerationNodes((nodes) => nodes.map((node) => {
             if (node.id !== nodeId) return node;
-            const reset = resetWebVideoSubmission(node);
+            const reset = resetWebVideoSubmission(node, isVideoTaskFailed(error));
             if (!error || isGenerationCanceled(error) || node.metadata?.webVideoTask) return reset;
             return { ...reset, metadata: { ...reset.metadata, errorDetails: `${generationErrorMessage(error)}\n${reset.metadata?.errorDetails ?? ""}`.trim() } };
         }));
@@ -201,7 +201,9 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const current = session.getSnapshot().nodes.find((node) => node.id === binding.nodeId);
             if (!current || !isWebVideoTaskOwner(projectId, current, binding) || !sameWebVideoTask(current.metadata?.webVideoTask, binding) || generationRequestsRef.current.get(binding.nodeId) !== request) throw new PluginError("PLUGIN_INACTIVE", { cause: error });
             const failed = isVideoTaskFailed(error);
-            const errorDetails = generationErrorMessage(failed ? new ModelExecutionError("MODEL_TASK_FAILED") : error);
+            const errorDetails = failed && error instanceof Error && error.message
+                ? error.message
+                : generationErrorMessage(failed ? new ModelExecutionError("MODEL_TASK_FAILED") : error);
             setGenerationNodes((nodes) => nodes.map((node) => node.id === binding.nodeId
                 ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_ERROR, errorDetails, webVideoTask: failed ? undefined : binding } } : node));
             throw error;

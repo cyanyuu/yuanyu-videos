@@ -175,7 +175,7 @@ return text;`),
         source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
 // taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
 function unwrap(payload) {
-    if (taskId && (payload.status === "failed" || payload.status === "cancelled")) {
+    if (taskId && (payload.status === "failed" || payload.status === "cancelled" || payload.code === "fail_to_fetch_task")) {
         return payload;
     }
     if (
@@ -186,12 +186,23 @@ function unwrap(payload) {
     }
     return payload.code !== undefined ? payload.data : payload;
 }
+function failureMessage(state) {
+    let value = state.error?.message || state.error || state.message || state.status_message;
+    if (typeof value === "string") {
+        try {
+            const nested = JSON.parse(value);
+            value = nested.message || nested.error || value;
+        } catch {}
+    }
+    return typeof value === "string" && value ? value : undefined;
+}
 if (taskId) {
     const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
-    if (state.status === "failed" || state.status === "cancelled") {
-        return { status: "failed", message: state.error?.message || state.error || state.message || state.status_message };
+    if (state.status === "failed" || state.status === "cancelled" || state.code === "fail_to_fetch_task") {
+        return { status: "failed", message: failureMessage(state) };
     }
     const url =
+        state.metadata?.url ||
         state.video_url ||
         state.result_url ||
         state.url ||
@@ -216,6 +227,7 @@ if (taskId) {
 // 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
 if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
     const isWan3 = /^wan3(?:\.0)?(?:-|$)/i.test(model);
+    const isSeedance = /seedance|seedence/i.test(model);
     const content = [];
     for (const [sources, type] of [[images, "image"], [videos, "video"], [audios, "audio"]]) {
         for (const [index, source] of sources.entries()) {
@@ -230,21 +242,27 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
         }
     }
     const referencePrompt = isWan3 && content.length && options.mode === "reference"
-        ? "\n请严格参考并使用素材：" + content.filter((item) => item.role === "reference_image").map((_, index) => `图${index + 1}`).join("、") + "。"
+        ? "\n请严格参考并使用素材：" + content.filter((item) => item.role === "reference_image").map((_, index) => "图" + (index + 1)).join("、") + "。"
+        : "";
+    const seedanceReferencePrompt = isSeedance && images.length && options.mode === "reference"
+        ? "\n请以参考图作为主要视觉依据，并按提示词描述的动作和场景生成。"
         : "";
     const media = isWan3 ? content.map((item) => ({
         type: item.role,
         url: item[item.type === "image_url" ? "image_url" : item.type === "video_url" ? "video_url" : "audio_url"].url,
     })) : undefined;
+    const seedanceImages = isSeedance ? content.filter((item) => item.type === "image_url").map((item) => item.image_url.url) : undefined;
+    const metadataContent = isWan3 ? [] : isSeedance ? content.filter((item) => item.type !== "image_url") : content;
     const payload = {
         model,
-        prompt: prompt + referencePrompt,
-        seconds: isWan3 ? options.seconds : Number(options.seconds),
+        prompt: prompt + referencePrompt + seedanceReferencePrompt,
+        seconds: options.seconds,
+        ...(seedanceImages?.length ? { images: seedanceImages } : {}),
         ...(isWan3 ? {
             size: options.size || "1280x720",
             ...(media?.length ? { media } : {}),
             parameters: {
-                resolution: options.resolution,
+                resolution: options.resolution.toUpperCase(),
                 ratio: options.ratio,
                 duration: Number(options.seconds),
                 audio: options.generateAudio,
@@ -252,7 +270,7 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
             },
         } : {}),
         metadata: {
-            content,
+            content: metadataContent,
             ...(isWan3 ? { watermark: options.watermark } : {
                 resolution: options.resolution,
                 ratio: options.ratio,
@@ -262,7 +280,7 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
         },
     };
     const created = unwrap(await utils.http.post("/videos", payload));
-    return { id: created.id };
+    return { id: created.id || created.task_id };
 }
 // 标准 Videos 仅上传一个 input_reference 文件；多素材请选对应协议。
 if (images.length > 1 || videos.length || audios.length) {
@@ -279,7 +297,7 @@ if (images.length) {
     form.append("input_reference", await utils.toBlob(images[0]), "reference.png");
 }
 const created = unwrap(await utils.http.post("/videos", form));
-return { id: created.id };`),
+return { id: created.id || created.task_id };`),
     },
     {
         id: "openai-multimodal-video",
@@ -291,7 +309,7 @@ return { id: created.id };`),
         source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
 // taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
 function unwrap(payload) {
-    if (taskId && (payload.status === "failed" || payload.status === "cancelled")) {
+    if (taskId && (payload.status === "failed" || payload.status === "cancelled" || payload.code === "fail_to_fetch_task")) {
         return payload;
     }
     if (
@@ -302,12 +320,23 @@ function unwrap(payload) {
     }
     return payload.code !== undefined ? payload.data : payload;
 }
+function failureMessage(state) {
+    let value = state.error?.message || state.error || state.message || state.status_message;
+    if (typeof value === "string") {
+        try {
+            const nested = JSON.parse(value);
+            value = nested.message || nested.error || value;
+        } catch {}
+    }
+    return typeof value === "string" && value ? value : undefined;
+}
 if (taskId) {
     const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
-    if (state.status === "failed" || state.status === "cancelled") {
-        return { status: "failed" };
+    if (state.status === "failed" || state.status === "cancelled" || state.code === "fail_to_fetch_task") {
+        return { status: "failed", message: failureMessage(state) };
     }
     const url =
+        state.metadata?.url ||
         state.video_url ||
         state.result_url ||
         state.url ||
@@ -359,7 +388,7 @@ for (const url of audios) {
     form.append("audio[]", await utils.toBlob(url), "ref.mp3");
 }
 const created = unwrap(await utils.http.post("/videos", form));
-return { id: created.id };`),
+return { id: created.id || created.task_id };`),
     },
     {
         id: "openai-audio",

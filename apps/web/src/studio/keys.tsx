@@ -18,7 +18,10 @@ export async function loadKeyModels(apiKey: string, previous: ChannelModel[] = [
     return names.map((name): ChannelModel => {
         const saved = existing.get(name);
         const capability = guessCapability(name);
-        if (saved) return saved.scriptId === "wan-video" && /^wan3(?:\.0)?(?:-|$)/i.test(name) ? { ...saved, scriptId: "openai-video" } : saved;
+        if (saved && /^(?:wan-video|zhongkeyu-video)$/i.test(saved.scriptId || "") && /^wan3(?:\.0)?(?:-|$)/i.test(name)) {
+            return { ...saved, scriptId: "openai-video" };
+        }
+        if (saved) return saved;
         return { name, capability, scriptId: capability === "text" ? "openai-chat-text" : `openai-${capability}` };
     });
 }

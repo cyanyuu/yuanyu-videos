@@ -632,6 +632,7 @@ func TestRelayBillingBoundariesAndExactPassthrough(t *testing.T) {
 		valid      bool
 	}{
 		{"explicit zero and false", `{"model":"x","n":1,"max_tokens":0,"stream":false,"metadata":{"duration":3600}}`, true},
+		{"string video duration", `{"model":"wan3.0-video","seconds":"5","parameters":{"duration":5}}`, true},
 		{"max bounds", `{"n":128,"max_tokens":1073741823,"parameters":{"seconds":1}}`, true},
 		{"negative", `{"n":-1}`, false}, {"zero count", `{"n":0}`, false}, {"fraction", `{"metadata":{"n":1.5}}`, false}, {"huge unsigned", `{"parameters":{"duration":18446744073686646784}}`, false}, {"tokens overflow", `{"max_output_tokens":1073741824}`, false}, {"nested array", `{"parameters":[{"seconds":3601}]}`, false}, {"trailing json", `{"n":1}{"n":999}`, false},
 	} {
