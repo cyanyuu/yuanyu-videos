@@ -337,6 +337,8 @@ func (a *App) router() *gin.Engine {
 	api.DELETE("/temporary-media/service/:batch/:token", a.serviceDeleteTemporaryMedia)
 	api.GET("/temporary-media/:batch/:token", a.serveTemporaryMedia)
 	api.HEAD("/temporary-media/:batch/:token", a.serveTemporaryMedia)
+	api.GET("/network", a.authenticated(), a.proxySeedanceVideo)
+	api.HEAD("/network", a.authenticated(), a.proxySeedanceVideo)
 	auth.POST("/local/login", a.login)
 	auth.POST("/local/register", a.register)
 	auth.POST("/local/verify", a.verify)
@@ -441,7 +443,18 @@ func (a *App) cleanFiles() error {
 	})
 }
 func newApp(c Config, db *gorm.DB) *App {
-	return &App{cfg: c, db: db, throttles: map[string]throttleEntry{}, mail: make(chan mailMessage, 64), uploadSlots: make(chan struct{}, 2), relaySlots: make(chan struct{}, 8), relay: &http.Client{Timeout: 600 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, Renegotiation: tls.RenegotiateFreelyAsClient}, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 600 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       90 * time.Second,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, Renegotiation: tls.RenegotiateFreelyAsClient},
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 600 * time.Second,
+	}
+	return &App{cfg: c, db: db, throttles: map[string]throttleEntry{}, mail: make(chan mailMessage, 64), uploadSlots: make(chan struct{}, 2), relaySlots: make(chan struct{}, 8), relay: &http.Client{Timeout: 600 * time.Second, Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 var errQuota = errors.New("Storage limit reached")

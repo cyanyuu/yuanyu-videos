@@ -7,6 +7,7 @@ description: 已实现、仍需人工确认的关键场景
 
 ## 源语 Studio
 
+- 远程参考素材托管先在本地按视频大小上限暂存上传，再以固定 Content-Length 转发线上 API；需在本地开发模式验证图片和视频参考上传成功、超限请求被拒绝、取消上传后清理暂存文件，线上本地托管和 S3 路径保持不变。
 - Wan 3.0 视频设置应显示 2–30 秒，其他视频模型继续使用原有范围；从创作页、Agent 卡片和画布发起均需确认最终提交时长符合所选模型。
 - Yuanyu API 渠道的 Wan 3.0 与 Seedance 共用 `/v1/videos` 插件入口；需确认插件将 Wan3 参考素材转换为官方要求的 `input.media`，以及 Seedance D1 / Mini / Fast 将图片保留在 `metadata.content` 并按角色参考主体。阿里云等其他域名仍需走原生 Wan 协议。
 - Wan R2V 模型需确认单张及多张参考素材均进入 `media` 的 `reference_image` 字段，并在上游生成结果中体现参考内容。

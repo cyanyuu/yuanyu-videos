@@ -23,6 +23,9 @@ async function startStudio() {
         sessionChannels: true,
         temporaryMedia: createTemporaryMedia(user.id),
         mapUrl: (source) => {
+            if (URL.canParse(source) && new URL(source).hostname === "ark-acg-cn-beijing.tos-cn-beijing.volces.com") {
+                return `/api/network?url=${encodeURIComponent(source)}`;
+            }
             if (!source.startsWith("https://yuanyuapi.cyanyuu.com/")) return source;
             const url = new URL(source);
             return `/api/relay/${user.id}${url.pathname}${url.search}`;

@@ -439,11 +439,35 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		return
 	}
 	if settings.StorageMode == "remote" {
-		request, requestErr := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, settings.RemoteAPIURL+"/api/temporary-media/service/"+c.Param("batch"), c.Request.Body)
+		stage, stageErr := os.CreateTemp(a.cfg.DataDir, ".temporary-upload-*")
+		if stageErr != nil {
+			fail(c, 503, "Temporary media storage unavailable")
+			return
+		}
+		stageName := stage.Name()
+		defer os.Remove(stageName)
+		size, copyErr := io.Copy(stage, io.LimitReader(c.Request.Body, a.cfg.VideoBytes+1))
+		if copyErr != nil || size > a.cfg.VideoBytes {
+			stage.Close()
+			fail(c, 413, "Reference upload failed or is too large")
+			return
+		}
+		if err = stage.Close(); err != nil {
+			fail(c, 503, "Temporary media storage unavailable")
+			return
+		}
+		body, openErr := os.Open(stageName)
+		if openErr != nil {
+			fail(c, 503, "Temporary media storage unavailable")
+			return
+		}
+		defer body.Close()
+		request, requestErr := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, settings.RemoteAPIURL+"/api/temporary-media/service/"+c.Param("batch"), body)
 		if requestErr != nil {
 			fail(c, 503, "Remote temporary media unavailable")
 			return
 		}
+		request.ContentLength = size
 		request.Header.Set("Content-Type", c.GetHeader("Content-Type"))
 		request.Header.Set("X-Temporary-Media-Service-Key", a.cfg.TemporaryMediaServiceKey)
 		response, requestErr := a.relay.Do(request)
