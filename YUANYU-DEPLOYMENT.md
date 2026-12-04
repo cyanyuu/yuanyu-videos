@@ -59,9 +59,12 @@ SMTP_USER=studio@example.com
 SMTP_PASSWORD=邮箱服务提供的SMTP凭据
 SMTP_FROM=studio@example.com
 API_KEY_ENCRYPTION_KEY=从 openssl rand -base64 32 生成并妥善备份的值
+TEMPORARY_MEDIA_SERVICE_KEY=跨环境临时素材上传服务密钥（测试与线上后端使用同一值）
 ```
 
 `APP_ORIGIN` 必须是浏览器实际访问的 HTTPS 源，不能有尾部斜杠、路径或查询参数。`STUDIO_DOMAIN` 只填域名。SMTP 使用 STARTTLS，默认 587；当前不支持隐式 TLS 的 465 端口。发件地址必须获得邮件服务商授权，并按其说明配置 SPF/DKIM。SMTP 用于本站注册邮箱验证与密码恢复，按用户安排稍后通过服务器环境变量配置。未配置时这些操作返回邮件服务不可用，不跳过邮箱验证；源语账号登录不依赖本站 SMTP。`API_KEY_ENCRYPTION_KEY` 必须为 `openssl rand -base64 32` 生成的 32 字节密钥，并在重启和迁移后保持稳定；丢失会导致已保存 Key 无法恢复，切勿提交 Git 或写入前端。
+
+测试环境需要把参考素材上传到线上本站时，在测试和线上 API 的 `studio.env` 中设置同一个 `TEMPORARY_MEDIA_SERVICE_KEY`，然后分别重启 API。测试环境管理员在「系统设置 → 参考素材托管」选择「远程本站 API」，填写线上 API 地址 `https://yuanyuvideos.cyanyuu.com`；线上管理员保持「本站服务器」模式并填写线上自己的公网 HTTPS 地址。远程上传使用服务间密钥，模型读取线上返回的公开 URL；任务进入终态时测试 API 请求线上删除，线上到期清理作为兜底。若线上未配置该密钥，线上本地模式仍可使用，但测试环境不能选择远程模式。
 
 使用自带 Caddy 自动申请 HTTPS 证书，需要开放 TCP 80、443；UDP 443 为可选 HTTP/3：
 
@@ -96,6 +99,7 @@ Compose 使用私有子网 `172.29.241.0/24`：Web 为 `.10`，Caddy 为 `.11`�
 | `PASSWORD_BLOCKLIST_FILE` | 可选密码阻止列表，UTF-8 每行一个；应挂载到 API 容器并设置容器内路径，不能将密码列表或配置传给前端 |
 | `SMTP_HOST/PORT/USER/PASSWORD/FROM` | 邮件发送配置 |
 | `API_KEY_ENCRYPTION_KEY` | 必需的 Base64 32 字节 AES-256-GCM 主密钥；`openssl rand -base64 32` 生成，加密用户 API Key，必须备份并保持稳定 |
+| `TEMPORARY_MEDIA_SERVICE_KEY` | 跨环境临时素材上传的后端服务密钥；测试与线上后端必须使用同一随机值，不能传给前端 |
 | `MAX_CLOUD_PROJECTS` | 每用户云端项目上限，默认 5 |
 | `USER_STORAGE_MB` | 每用户云端 MiB 数，默认 50 |
 | `TOTAL_STORAGE_GB` | 全站云端 GiB 数，默认 30 |

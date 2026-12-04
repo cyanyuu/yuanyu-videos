@@ -251,13 +251,11 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
         type: item.role,
         url: item[item.type === "image_url" ? "image_url" : item.type === "video_url" ? "video_url" : "audio_url"].url,
     })) : undefined;
-    const seedanceImages = isSeedance ? content.filter((item) => item.type === "image_url").map((item) => item.image_url.url) : undefined;
-    const metadataContent = isWan3 ? [] : isSeedance ? content.filter((item) => item.type !== "image_url") : content;
+    const metadataContent = isWan3 ? [] : content;
     const payload = {
         model,
         prompt: prompt + referencePrompt + seedanceReferencePrompt,
         seconds: options.seconds,
-        ...(seedanceImages?.length ? { images: seedanceImages } : {}),
         ...(isWan3 ? {
             size: options.size || "1280x720",
             ...(media?.length ? { media } : {}),

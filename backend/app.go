@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -37,6 +39,7 @@ type Config struct {
 	SMTPHost, SMTPPort, SMTPUser, SMTPPassword, SMTPFrom   string
 	SMTPSecurity                                           string
 	APIKeyEncryptionKey                                    []byte
+	TemporaryMediaServiceKey                               string
 }
 
 func env(k, d string) string {
@@ -55,6 +58,7 @@ func number(k string, d int64) int64 {
 func configuration() (Config, error) {
 	c := Config{Origin: env("APP_ORIGIN", "http://localhost:3000"), Address: ":" + env("PORT", "8080"), Driver: env("DATABASE_DRIVER", "sqlite"), DSN: env("DATABASE_DSN", "data/studio.db"), DataDir: env("DATA_DIR", "data"), Development: os.Getenv("DEVELOPMENT") == "true", Projects: int(number("MAX_CLOUD_PROJECTS", 5)), UserBytes: number("USER_STORAGE_MB", 50) << 20, TotalBytes: number("TOTAL_STORAGE_GB", 30) << 30, ImageBytes: number("IMAGE_MAX_MB", 20) << 20, VideoBytes: number("VIDEO_MAX_MB", 50) << 20, MinFree: number("MIN_FREE_DISK_GB", 20) << 30, SMTPHost: os.Getenv("SMTP_HOST"), SMTPPort: env("SMTP_PORT", "587"), SMTPUser: os.Getenv("SMTP_USER"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: os.Getenv("SMTP_FROM")}
 	c.PasswordBlocklist = os.Getenv("PASSWORD_BLOCKLIST_FILE")
+	c.TemporaryMediaServiceKey = strings.TrimSpace(os.Getenv("TEMPORARY_MEDIA_SERVICE_KEY"))
 	c.SMTPSecurity = env("SMTP_SECURITY", "starttls")
 	encodedKey := strings.TrimSpace(os.Getenv("API_KEY_ENCRYPTION_KEY"))
 	key, err := base64.StdEncoding.DecodeString(encodedKey)
@@ -297,6 +301,10 @@ func (a *App) router() *gin.Engine {
 		c.Next()
 	})
 	api.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/temporary-media/service/") && a.cfg.TemporaryMediaServiceKey != "" && subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Temporary-Media-Service-Key")), []byte(a.cfg.TemporaryMediaServiceKey)) == 1 {
+			c.Next()
+			return
+		}
 		if c.Request.Method == "GET" || c.Request.Method == "HEAD" {
 			c.Next()
 			return
@@ -325,6 +333,8 @@ func (a *App) router() *gin.Engine {
 	api.GET("/account/temporary-media-notice", a.authenticated(), a.temporaryNotice)
 	api.PUT("/account/temporary-media-notice", a.authenticated(), a.temporaryNotice)
 	api.POST("/temporary-media/:batch", a.authenticated(), a.uploadTemporaryMedia)
+	api.POST("/temporary-media/service/:batch", a.serviceUploadTemporaryMedia)
+	api.DELETE("/temporary-media/service/:batch/:token", a.serviceDeleteTemporaryMedia)
 	api.GET("/temporary-media/:batch/:token", a.serveTemporaryMedia)
 	api.HEAD("/temporary-media/:batch/:token", a.serveTemporaryMedia)
 	auth.POST("/local/login", a.login)
@@ -431,7 +441,7 @@ func (a *App) cleanFiles() error {
 	})
 }
 func newApp(c Config, db *gorm.DB) *App {
-	return &App{cfg: c, db: db, throttles: map[string]throttleEntry{}, mail: make(chan mailMessage, 64), uploadSlots: make(chan struct{}, 2), relaySlots: make(chan struct{}, 8), relay: &http.Client{Timeout: 600 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 600 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &App{cfg: c, db: db, throttles: map[string]throttleEntry{}, mail: make(chan mailMessage, 64), uploadSlots: make(chan struct{}, 2), relaySlots: make(chan struct{}, 8), relay: &http.Client{Timeout: 600 * time.Second, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, Renegotiation: tls.RenegotiateFreelyAsClient}, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 600 * time.Second}, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 var errQuota = errors.New("Storage limit reached")
