@@ -557,8 +557,23 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         if (!referencePickerNodeId || referenceConnectedNodeIds?.has(fromNodeId)) return;
         const source = nodesRef.current.find((node) => node.id === fromNodeId);
         if (!source || !isCanvasReferenceNode(source, nodesRef.current)) return;
+        const target = nodesRef.current.find((node) => node.id === referencePickerNodeId);
+        if (target?.type === CanvasNodeType.Video && target.metadata?.videoMode !== "reference") {
+            const connectedKinds = connectionsRef.current
+                .filter((connection) => connection.toNodeId === referencePickerNodeId)
+                .map((connection) => nodesRef.current.find((node) => node.id === connection.fromNodeId)?.type)
+                .filter((type): type is CanvasNodeType => Boolean(type));
+            const kinds = [...connectedKinds, source.type];
+            const images = kinds.filter((type) => type === CanvasNodeType.Image).length;
+            const videos = kinds.filter((type) => type === CanvasNodeType.Video).length;
+            const audios = kinds.filter((type) => type === CanvasNodeType.Audio).length;
+            if (audios || videos > 1 || videos > 0 && images > 1 || images > 2) {
+                void toast.error("首尾帧模式支持一到两张图片，或一个视频加一张尾帧图片；不能连接多个视频或音频。", workbenchMessageOptions.error);
+                return;
+            }
+        }
         void commitCanvas([{ type: "connect_nodes", connection: { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId } }]);
-    }, [commitCanvas, nodesRef, referenceConnectedNodeIds, referencePickerNodeId]);
+    }, [commitCanvas, connectionsRef, nodesRef, referenceConnectedNodeIds, referencePickerNodeId]);
 
     useEffect(() => {
         if (!referencePickerNodeId) return;

@@ -20,12 +20,21 @@ import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, onDisconnect, onStartSelection }: { nodeId: string; scope: ScopeBinding; nodes: readonly ReadonlyCanvasNode[]; connectedNodes: readonly ReadonlyCanvasNode[]; onDisconnect?: (fromNodeId: string, toNodeId: string) => void; onStartSelection?: (nodeId: string) => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useNodeRegistryVersion((state) => state.version);
-    const references = connectedNodes.flatMap((sourceNode) => (sourceNode.type === CanvasNodeType.Group ? getGroupResourceNodes(sourceNode.id, nodes, "render", scope) : [sourceNode]).map((node) => ({ node, sourceNodeId: sourceNode.id })));
+    const target = nodes.find((node) => node.id === nodeId);
+    const framesMode = target?.type === CanvasNodeType.Video && target.metadata?.videoMode !== "reference";
+    const references = connectedNodes.flatMap((sourceNode) => (sourceNode.type === CanvasNodeType.Group ? getGroupResourceNodes(sourceNode.id, nodes, "render", scope) : [sourceNode]).map((node) => ({ node, sourceNodeId: sourceNode.id }))).map(({ node, sourceNodeId }, index, all) => {
+        const imageCount = all.filter(({ node: item }) => item.type === CanvasNodeType.Image).length;
+        const hasVideo = all.some(({ node: item }) => item.type === CanvasNodeType.Video);
+        const label = framesMode
+            ? node.type === CanvasNodeType.Video ? "视频尾帧 → 首帧" : node.type === CanvasNodeType.Image ? (hasVideo ? "图片尾帧" : imageCount > 1 && index > 0 ? "尾帧图片" : "首帧图片") : "不支持的素材"
+            : node.type === CanvasNodeType.Video ? "参考视频" : node.type === CanvasNodeType.Image ? "参考图片" : node.type === CanvasNodeType.Audio ? "参考音频" : "文本参考";
+        return { node, sourceNodeId, label };
+    });
     return (
         <div className="mb-2">
             <div className="mb-1.5 text-[11px] font-medium" style={{ color: theme.node.muted }}>参考内容</div>
             <div className="thin-scrollbar flex min-h-12 gap-2 overflow-x-auto pb-1">
-                {references.map(({ node, sourceNodeId }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} scope={scope} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
+                {references.map(({ node, sourceNodeId, label }) => <ReferenceItem key={`${sourceNodeId}:${node.id}`} node={node} scope={scope} label={label} onRemove={() => onDisconnect?.(sourceNodeId, nodeId)} />)}
                 <button type="button" className="grid size-12 shrink-0 place-items-center rounded-xl border bg-transparent transition hover:opacity-70" style={{ borderColor: theme.toolbar.border, color: theme.node.muted }} title="从画布选择参考节点" onClick={() => onStartSelection?.(nodeId)}>
                     <Plus className="size-4" />
                 </button>
@@ -34,7 +43,7 @@ export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, o
     );
 }
 
-function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; scope: ScopeBinding; onRemove: () => void }) {
+function ReferenceItem({ node, scope, label, onRemove }: { node: ReadonlyCanvasNode; scope: ScopeBinding; label: string; onRemove: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const resource = readNodeResource(node, "render", scope);
@@ -50,10 +59,11 @@ function ReferenceItem({ node, scope, onRemove }: { node: ReadonlyCanvasNode; sc
             if (open) { if (!popover) setPopover(new AbortController()); }
             else { popover?.abort(); setPopover(null); }
         }}>
-            <HoverCard.Trigger asChild><div ref={trigger} tabIndex={0} aria-label={node.title} className="group relative grid size-12 shrink-0 place-items-center rounded-xl border" style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
-                <span className="grid size-full place-items-center overflow-hidden rounded-[inherit]">
+            <HoverCard.Trigger asChild><div ref={trigger} tabIndex={0} aria-label={`${node.title}，${label}`} title={`${node.title}，${label}`} className="group flex w-[72px] shrink-0 flex-col items-center gap-1">
+                <span className="relative grid size-12 place-items-center overflow-hidden rounded-xl border" style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
                     {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-cover" /> : <Icon className="size-4 opacity-65" />}
                 </span>
+                <span className="max-w-full truncate text-[9px] leading-3" style={{ color: theme.node.muted }}>{label}</span>
                 <button type="button" className="absolute right-0 top-0 grid size-5 place-items-center rounded-full border opacity-0 shadow-sm transition-opacity group-hover:opacity-100 focus-visible:opacity-100" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} aria-label="断开参考连接" title="断开参考连接" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X className="size-3" /></button>
             </div></HoverCard.Trigger>
             <HoverCard.Portal container={trigger.current?.closest<HTMLElement>('[role="dialog"]')}>

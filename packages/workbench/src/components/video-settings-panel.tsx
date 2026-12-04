@@ -102,6 +102,11 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         </OptionPill>
                     ))}
                 </div>
+                <div className="rounded-xl border px-3 py-2.5 text-xs leading-5" style={{ borderColor: theme.node.stroke, background: theme.toolbar.activeBg, color: theme.node.muted }}>
+                    {videoMode === "frames"
+                        ? <><div style={{ color: theme.node.text }}>首尾帧输入</div><div>图片：第 1 张为首帧，第 2 张为尾帧；视频：自动取视频尾帧作为新视频首帧，可再添加 1 张图片作为尾帧。</div></>
+                        : <><div style={{ color: theme.node.text }}>参考素材输入</div><div>可连接视频、图片和音频，模型按参考素材生成。</div></>}
+                </div>
             </SettingGroup>
         </div>
     );

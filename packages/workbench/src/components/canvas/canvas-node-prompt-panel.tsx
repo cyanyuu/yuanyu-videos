@@ -51,6 +51,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
     const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
+    const videoImageCount = mode === "video" ? mentionReferences.filter((reference) => reference.kind === "image").length : 0;
+    const videoCount = mode === "video" ? mentionReferences.filter((reference) => reference.kind === "video").length : 0;
+    const audioCount = mode === "video" ? mentionReferences.filter((reference) => reference.kind === "audio").length : 0;
+    const invalidVideoReferences = mode === "video" && nodeConfig.videoMode !== "reference" && (videoCount > 1 || videoCount > 0 && videoImageCount > 1 || videoImageCount > 2 || audioCount > 0);
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
@@ -81,6 +85,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const submit = () => {
         const text = prompt;
         if ((!text && !canUseReferences) || isRunning) return;
+        if (invalidVideoReferences) {
+            void toast.error("首尾帧模式支持一到两张图片，或一个视频加一张尾帧图片；音频参考请切换到全能参考模式。", workbenchMessageOptions.error);
+            return;
+        }
         void ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt: text }, { scope: ctx.scope }).catch((error) => {
             if (!isNodeGenerationStopped(error)) report(error);
         });
@@ -102,6 +110,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
             onWheel={(event) => event.stopPropagation()}
         >
             <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
+            {invalidVideoReferences ? <p className="mb-2 text-xs" style={{ color: theme.node.muted }}>首尾帧模式支持一到两张图片，或一个视频加一张尾帧图片；不能连接多个视频或音频。</p> : null}
             <CanvasPromptChipInput
                 value={prompt}
                 references={mentionReferences}
@@ -151,7 +160,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                 <Button
                     type="button" variant={isRunning ? "destructive" : "default"}
                     className="h-10 min-w-16 shrink-0 rounded-full px-3"
-                    disabled={!isRunning && !prompt && !canUseReferences}
+                    disabled={!isRunning && (!prompt && !canUseReferences || Boolean(invalidVideoReferences))}
                     onClick={() => (isRunning ? void ctx.commands.execute(nodeStop, { nodeId: node.id, confirm: true }, { scope: ctx.scope }).catch(report) : submit())}
                     aria-label={(isRunning ? "停止生成" : "生成")}
                 >

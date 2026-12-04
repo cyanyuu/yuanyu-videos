@@ -527,10 +527,13 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 }
 
                 if (mode === "video") {
+                    const effectiveVideoMode = generationContext.referenceAudios.length || generationContext.referenceImages.length > 2
+                        ? "reference"
+                        : generationConfig.videoMode;
                     const metadata = {
                         webVideoSubmissionId, webVideoTask: undefined, model: generationConfig.model, size: generationConfig.size,
                         seconds: generationConfig.videoSeconds, vquality: generationConfig.vquality, generateAudio: generationConfig.videoGenerateAudio,
-                        watermark: generationConfig.videoWatermark, videoMode: generationConfig.videoMode, references: generationReferences(generationContext),
+                        watermark: generationConfig.videoWatermark, videoMode: effectiveVideoMode, references: generationReferences(generationContext),
                     };
                     begin(metadata);
                     await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios);

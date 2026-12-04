@@ -4,6 +4,7 @@ import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio, videoSecondsRangeForModel } from "@workbench/lib/media-size";
 import { readMediaBlob, uploadMediaFile, type UploadedFile } from "@workbench/services/file-storage";
+import { captureVideoFrame } from "@workbench/lib/canvas/canvas-video-frame";
 import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { models } from "./models/runtime";
@@ -55,15 +56,32 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     const model = config.model || config.videoModel;
     const requestConfig = resolveModelRequestConfig(config, model);
     const ratio = inferVideoRatio(config.size);
-    const result = await models.createVideoTask({
-        call: requestConfig, prompt,
-        images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
-        videos: options?.videos?.map((video) => ({ url: video.url, storageKey: video.storageKey })),
-        audios: options?.audios?.map((audio) => ({ url: audio.url, storageKey: audio.storageKey })),
-        options: { seconds: clampVideoSeconds(config.videoSeconds, videoSecondsRangeForModel(model)), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), watermark: boolConfig(config.videoWatermark, false), mode: resolveVideoMode(config.videoMode, references.length) },
-    }, options);
     const identity = { model: encodeGroupModel(requestConfig.groupId, requestConfig.model), scriptId: requestConfig.scriptId, script: requestConfig.script };
-    return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };
+    const mode = resolveVideoMode(config.videoMode);
+    if (mode === "frames" && ((options?.videos?.length ?? 0) > 1 || (options?.videos?.length && references.length > 1) || references.length > 2 || options?.audios?.length)) {
+        throw new ModelExecutionError("SCRIPT_VIDEO_REFERENCES_UNSUPPORTED", "首尾帧模式支持一到两张图片，或一个视频加一张尾帧图片；音频参考请切换到全能参考模式。");
+    }
+    const frameUrls: string[] = [];
+    let images = references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey }));
+    if (mode === "frames" && options?.videos?.length) {
+        const source = options.videos[0];
+        const signal = options?.signal ?? new AbortController().signal;
+        const last = await captureVideoFrame({ url: source.url, storageKey: source.storageKey }, "last", 0, signal);
+        frameUrls.push(URL.createObjectURL(last));
+        images = [{ url: frameUrls[0], storageKey: undefined }, ...images];
+    }
+    try {
+        const result = await models.createVideoTask({
+            call: requestConfig, prompt,
+            images,
+            videos: mode === "reference" ? options?.videos?.map((video) => ({ url: video.url, storageKey: video.storageKey })) : undefined,
+            audios: mode === "reference" ? options?.audios?.map((audio) => ({ url: audio.url, storageKey: audio.storageKey })) : undefined,
+            options: { seconds: clampVideoSeconds(config.videoSeconds, videoSecondsRangeForModel(model)), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), watermark: boolConfig(config.videoWatermark, false), mode },
+        }, options);
+        return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };
+    } finally {
+        for (const url of frameUrls) URL.revokeObjectURL(url);
+    }
 }
 
 export async function waitForLocalVideo(taskId: string, options?: ModelRequestOptions & { resume?: boolean }): Promise<VideoGenerationResult> {
@@ -102,9 +120,8 @@ export async function resolveGeneratedVideo(result: VideoGenerationResult, signa
     throw new Error("视频接口没有返回可播放的视频");
 }
 
-function resolveVideoMode(mode: string | undefined, imageCount: number): "frames" | "reference" {
-    if (mode === "reference" || imageCount > 2) return "reference";
-    return "frames";
+function resolveVideoMode(mode: string | undefined): "frames" | "reference" {
+    return mode === "reference" ? "reference" : "frames";
 }
 
 function normalizeVideoSize(value: string, resolution?: string) {
