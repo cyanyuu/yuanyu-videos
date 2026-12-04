@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"log/slog"
@@ -8,11 +9,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
 
 func main() {
+	loadLocalEnv()
 	if len(os.Args) > 1 && os.Args[1] == "--healthcheck" {
 		client := http.Client{Timeout: 3 * time.Second}
 		r, e := client.Get("http://127.0.0.1:" + env("PORT", "8080") + "/api/health")
@@ -115,5 +118,31 @@ func main() {
 	if e = server.ListenAndServe(); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		slog.Error("server stopped unexpectedly")
 		os.Exit(1)
+	}
+}
+
+// Load local development settings without overriding variables supplied by the process or container.
+func loadLocalEnv() {
+	paths := []string{".env", filepath.Join("backend", ".env"), filepath.Join("deploy", "studio.env"), filepath.Join("..", "deploy", "studio.env")}
+	for _, path := range paths {
+		file, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			key, value, ok := strings.Cut(line, "=")
+			key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+			if !ok || key == "" || os.Getenv(key) != "" {
+				continue
+			}
+			value = strings.Trim(value, "\"'")
+			_ = os.Setenv(key, value)
+		}
+		file.Close()
 	}
 }
