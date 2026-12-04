@@ -466,13 +466,11 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 			return
 		}
 		u := currentUser(c)
-		a.temporaryMu.Lock()
 		batch := temporaryBatch{UserID: u.ID, ExpiresAt: remote.ExpiresAt, Assets: []temporaryAsset{{File: digest(remote.URL), RemoteURL: remote.URL}}}
 		err = os.MkdirAll(a.temporaryRoot(), 0700)
 		if err == nil {
 			err = writePrivateJSON(filepath.Join(a.temporaryRoot(), c.Param("batch")+".json"), batch)
 		}
-		a.temporaryMu.Unlock()
 		if err != nil {
 			fail(c, 503, "Temporary media storage unavailable")
 			return
