@@ -61,7 +61,7 @@ export async function saveWebVideoTask(session: CanvasSession, binding: CanvasWe
 }
 
 /** expected=null 创建，传原绑定恢复；省略时只查询已经保存的任务。 */
-export async function readWebVideoTaskResult(session: CanvasSession, binding: CanvasWebVideoTask, getConfig: () => AiConfig, signal: AbortSignal, apply: (file: UploadedFile) => boolean, options?: { expected?: CanvasWebVideoTask | null; originalFingerprint?: string; onAccepted?: () => void }): Promise<void> {
+export async function readWebVideoTaskResult(session: CanvasSession, binding: CanvasWebVideoTask, getConfig: () => AiConfig, signal: AbortSignal, apply: (file: UploadedFile) => boolean, options?: { expected?: CanvasWebVideoTask | null; originalFingerprint?: string; onAccepted?: () => void; onVideoProgress?: (progress: number | undefined) => void }): Promise<void> {
     const owner = new AbortController();
     const observing = AbortSignal.any([signal, session.signal, owner.signal]);
     observing.throwIfAborted();
@@ -107,7 +107,7 @@ export async function readWebVideoTaskResult(session: CanvasSession, binding: Ca
             if (await videoChannelFingerprint(config, model, runId) !== original) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
             if (getModelConfigIssue(config, model, undefined, scriptId)) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             return config;
-        }, binding, { signal: observing });
+        }, binding, { signal: observing, onVideoProgress: options?.onVideoProgress });
         observing.throwIfAborted();
         const source = await resolveGeneratedVideo(result, observing);
         await session.commitMediaResult(source, observing, apply, { onAccepted: () => { accepted = true; options?.onAccepted?.(); } });

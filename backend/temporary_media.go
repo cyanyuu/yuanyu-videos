@@ -472,12 +472,15 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		request.Header.Set("X-Temporary-Media-Service-Key", a.cfg.TemporaryMediaServiceKey)
 		response, requestErr := a.relay.Do(request)
 		if requestErr != nil {
+			remote, _ := url.Parse(settings.RemoteAPIURL)
+			slog.Warn("remote temporary media request failed", "host", remote.Hostname(), "error", requestErr)
 			fail(c, 503, "Remote temporary media unavailable")
 			return
 		}
 		defer response.Body.Close()
 		data, readErr := io.ReadAll(response.Body)
 		if readErr != nil || response.StatusCode >= 300 {
+			slog.Warn("remote temporary media upload rejected", "status", response.StatusCode)
 			fail(c, 503, "Remote temporary media upload failed")
 			return
 		}
@@ -781,7 +784,7 @@ func (a *App) recordTemporaryTask(c *gin.Context, payload []byte) {
 		return
 	}
 	var result struct {
-		ID   string `json:"id"`
+		ID     string `json:"id"`
 		Data struct {
 			ID string `json:"id"`
 		} `json:"data"`

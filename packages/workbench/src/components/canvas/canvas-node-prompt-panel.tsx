@@ -212,6 +212,7 @@ function buildNodeConfig(globalConfig: AiConfig, node: ReadonlyCanvasNode, mode:
         videoSeconds: node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,
         vquality: node.metadata?.vquality || globalConfig.vquality || defaultConfig.vquality,
         videoGenerateAudio: node.metadata?.generateAudio || globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
+        videoPromptExtend: node.metadata?.promptExtend || globalConfig.videoPromptExtend || defaultConfig.videoPromptExtend,
         videoWatermark: node.metadata?.watermark || globalConfig.videoWatermark || defaultConfig.videoWatermark,
         videoMode: node.metadata?.videoMode || globalConfig.videoMode || defaultConfig.videoMode,
         audioVoice: node.metadata?.audioVoice || globalConfig.audioVoice || defaultConfig.audioVoice,
@@ -226,6 +227,7 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
     if (key === "videoSize") return { size: value };
     if (key === "videoSeconds") return { seconds: value };
     if (key === "videoGenerateAudio") return { generateAudio: value };
+    if (key === "videoPromptExtend") return { promptExtend: value };
     if (key === "videoWatermark") return { watermark: value };
     if (key === "videoMode") return { videoMode: value };
     return { [key]: value };

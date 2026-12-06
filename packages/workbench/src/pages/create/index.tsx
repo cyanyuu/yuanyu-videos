@@ -15,6 +15,7 @@ import { PromptSelectDialog } from "@workbench/components/prompts/prompt-select-
 import { AssetPickerModal } from "@workbench/components/canvas/asset-picker-modal";
 import { useGroupedImagePreview } from "@workbench/hooks/use-grouped-image-preview";
 import { useReferenceImages } from "@workbench/hooks/use-reference-images";
+import { useReferenceVideos } from "@workbench/hooks/use-reference-videos";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
@@ -68,6 +69,7 @@ export default function CreatePage() {
     const pageSignal = useRef(new AbortController());
     const pageAbort = () => pageSignal.current.signal;
     const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(undefined, { registerAssets: true });
+    const { videos, setVideos, addVideoFiles } = useReferenceVideos();
     const { preview, open: openPreview } = useGroupedImagePreview();
     useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
 
@@ -194,7 +196,7 @@ export default function CreatePage() {
 
     const runGeneration = async (kind: CreateKind, text: string, onStarted?: () => void) => {
         touched.current = true;
-        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references, onStarted };
+        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references, videos: kind === "video" ? videos : [], onStarted };
         if (kind === "image") await generation.generateImage(options);
         else if (kind === "video") await generation.generateVideo(options);
         else await generation.generateAudio(options);
@@ -211,7 +213,7 @@ export default function CreatePage() {
         patch((current) => ({ ...current, status: "generating" }));
         let logId: string | undefined;
         const options = {
-            prompt: text, sessionId: agentThread.id, references: item.references ?? [], overrides,
+            prompt: text, sessionId: agentThread.id, references: item.references ?? [], videos: item.videos ?? [], overrides,
             onLog: (log: CreateLog) => { logId = log.id; patch((current) => ({ ...current, logId: log.id })); },
         };
         try {
@@ -242,7 +244,7 @@ export default function CreatePage() {
                 const note = completed
                     ? `用户已确认并完成了这次${label}生成，结果已写入创作记录${image ? "，生成结果已作为参考图带入" : ""}。请继续执行规划中的后续步骤；需要继续生成时直接创建新的待确认卡片。`
                     : `用户确认了这次${label}生成，但生成失败了${failureMessage ? `：${failureMessage}` : ""}。请向用户说明原因并给出可执行的下一步（调整参数、更换模型或重试）；需要重试时重新创建待确认卡片，不要声称已经生成。`;
-                void agent.continueGeneration(agentThread.id, note, { references });
+                void agent.continueGeneration(agentThread.id, note, { references, videos: item.videos ?? [] });
             }
         } catch (error) {
             console.error("[create-agent] confirm generation", error);
@@ -256,13 +258,14 @@ export default function CreatePage() {
         const note = "用户拒绝了这个生成卡片，没有生成任何内容。请根据用户意图调整提示词、参数或方式；需要时可以重新创建待确认卡片，或先询问用户。";
         // 先写入拒绝状态，避免续跑用旧快照把卡片覆盖回待确认。
         patch((current) => ({ ...current, status: "rejected" }));
-        void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [] });
+        void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [], videos: item.videos ?? [] });
     };
 
     // 发送成功后输入框整体清空；本次生成使用清空前的参考图。
     const clearComposer = () => {
         setPrompt("");
         setReferences([]);
+        setVideos([]);
     };
 
     const generate = () => {
@@ -271,8 +274,9 @@ export default function CreatePage() {
             touched.current = true;
             const text = prompt;
             const sent = references;
+            const sentVideos = videos;
             clearComposer();
-            void agent.send(activeSessionId, text, { references: sent });
+            void agent.send(activeSessionId, text, { references: sent, videos: sentVideos });
             return;
         }
         void runGeneration(type, prompt, clearComposer);
@@ -368,6 +372,7 @@ export default function CreatePage() {
         setType(log.kind);
         setPrompt(log.prompt);
         await acceptReferences(log.references, pageAbort(), "replace");
+        setVideos(log.kind === "video" ? (log.videos || []) : []);
     };
 
     const regenerate = async (log: CreateLog) => {
@@ -376,7 +381,7 @@ export default function CreatePage() {
         setType(log.kind);
         setPrompt(log.prompt);
         if (log.kind === "image") await generation.generateImage({ prompt: log.prompt, sessionId: activeSessionId, references: log.references });
-        else if (log.kind === "video") await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references });
+        else if (log.kind === "video") await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references, videos: log.videos });
         else await generation.generateAudio({ prompt: log.prompt, sessionId: activeSessionId, references: [] });
     };
 
@@ -451,8 +456,10 @@ export default function CreatePage() {
         config: generationConfig,
         updateConfig: updateCreateConfig,
         onGenerate: generate,
-        onAddFiles: (files: File[]) => void addReferenceFiles(files, pageAbort()),
+        videos,
+        onAddFiles: (files: File[]) => { void addReferenceFiles(files, pageAbort()); void addVideoFiles(files, pageAbort()); },
         onRemoveReference: (id: string) => setReferences((items) => items.filter((item) => item.id !== id)),
+        onRemoveVideo: (id: string) => setVideos((items) => items.filter((item) => item.id !== id)),
         onPreviewReference: (item: ReferenceImage, items: ReferenceImage[] = references) => {
             const list = items.length ? items : [item];
             const index = Math.max(0, list.findIndex((reference) => reference.id === item.id));

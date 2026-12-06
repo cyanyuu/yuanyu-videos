@@ -59,6 +59,7 @@ function draftValues(kind: GenerationKind | null, input: unknown, config: AiConf
         if (typeof raw.ratio === "string" && raw.ratio) values.videoSize = computeVideoSize(resolution ?? "720", raw.ratio);
         if (typeof raw.seconds === "number" && Number.isFinite(raw.seconds)) values.videoSeconds = clampVideoSeconds(String(raw.seconds), videoSecondsRangeForModel(model || config.videoModel));
         if (typeof raw.generateAudio === "boolean") values.videoGenerateAudio = String(raw.generateAudio);
+        if (typeof raw.promptExtend === "boolean") values.videoPromptExtend = String(raw.promptExtend);
         if (typeof raw.watermark === "boolean") values.videoWatermark = String(raw.watermark);
         if (raw.mode === "frames" || raw.mode === "reference") values.videoMode = raw.mode;
     } else {
@@ -126,8 +127,17 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                     ? <div className="rounded-lg bg-muted/40 px-3 py-2"><p className="line-clamp-2 overflow-hidden break-words text-sm leading-6 text-muted-foreground" style={{ maxHeight: "3rem" }} title={prompt}>{prompt.replace(/\s+/g, " ")}</p></div>
                     : <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 px-3 py-2 text-sm leading-6">{prompt}</p>) : null}
                 {item.references?.length ? <div className="flex flex-wrap items-center gap-2">
-                    {item.references.map((reference) => <div key={reference.id} className={`${compact ? "size-10" : "size-12"} shrink-0 overflow-hidden rounded-lg border bg-muted`} title={reference.name}>
+                    {item.references.map((reference, index) => <div key={reference.id} className={`${compact ? "size-10" : "size-12"} relative shrink-0 overflow-hidden rounded-lg border bg-muted`} title={reference.name}>
                         {reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
+                        {kind === "video" ? <span className="absolute inset-x-0 bottom-0 border-t bg-background/90 py-0.5 text-center text-[10px] font-medium text-foreground">
+                            {panelConfig.videoMode === "reference" ? `参考${index + 1}` : index === 0 ? "首帧" : index === 1 ? "尾帧" : "多余图片"}
+                        </span> : null}
+                    </div>)}
+                </div> : null}
+                {item.videos?.length ? <div className="flex flex-wrap items-center gap-2">
+                    {item.videos.map((reference, index) => <div key={reference.id} className="relative grid size-12 shrink-0 place-items-center rounded-lg border bg-muted text-muted-foreground" title={reference.name}>
+                        <Video className="size-4" />
+                        <span className="absolute inset-x-0 bottom-0 border-t bg-background/90 py-0.5 text-center text-[10px] font-medium text-foreground">{panelConfig.videoMode === "reference" ? `参考${index + 1}` : "视频首帧"}</span>
                     </div>)}
                 </div> : null}
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>

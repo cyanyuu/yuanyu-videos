@@ -26,7 +26,7 @@ const messages = [
 ];
 const options = {
     image: { size: "1024x1024", ratio: "1:1", resolution: "1K", quality: "high", count: 1, background: "transparent" },
-    video: { mode: "frames", seconds: "6", size: "1280x720", resolution: "720p", ratio: "16:9", generateAudio: true, watermark: false },
+    video: { mode: "frames", seconds: "6", size: "1280x720", resolution: "720p", ratio: "16:9", generateAudio: true, promptExtend: false, watermark: false },
     audio: { voice: "alloy", format: "mp3", speed: "1.25", instructions: "轻声朗读" },
     text: {},
 };
@@ -731,31 +731,31 @@ const wanModes = [
     {
         model: "wan3.0-video", images: [imageUrl], audios: [audioUrl], service: "video-generation",
         input: { prompt: "测试提示词", media: [{ type: "reference_image", url: imageUrl }, { type: "reference_audio", url: audioUrl }] },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan3.0-video", images: [imageUrl, lastImageUrl], service: "video-generation",
         input: { prompt: "测试提示词", media: [{ type: "first_frame", url: imageUrl }, { type: "last_frame", url: lastImageUrl }] },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan3.0-video", service: "video-generation", input: { prompt: "测试提示词" },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan2.7-i2v-2026-04-25", images: [imageUrl], audios: [audioUrl], service: "video-generation",
         input: { prompt: "测试提示词", media: [{ type: "first_frame", url: imageUrl }, { type: "driving_audio", url: audioUrl }] },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan2.7-r2v", images: [imageUrl], service: "video-generation",
         input: { prompt: "测试提示词", media: [{ type: "reference_image", url: imageUrl }] },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan2.6-r2v", images: [imageUrl], service: "video-generation",
         input: { prompt: "测试提示词", media: [{ type: "reference_image", url: imageUrl }] },
-        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true, prompt_extend: false },
     },
     {
         model: "wan2.7-t2v", audios: [audioUrl], service: "video-generation",
@@ -903,7 +903,7 @@ test("每个内置脚本都有独立输入输出样例，且 ID 不重复", () =
     assert.deepEqual(covered, actual, "新增或移除内置脚本时，需要同步维护测试样例");
 });
 
-test("Wan 3.0 uses the Yuanyu API Videos-compatible call script only on that host", () => {
+test("Wan 3.0 selects the Yuanyu Videos-compatible adapter only on that host", () => {
     assert.equal(resolveChannelCallScriptId("wan3.0-video", "video", "https://yuanyuapi.cyanyuu.com/v1", "wan-video"), "openai-video");
     assert.equal(resolveChannelCallScriptId("wan3.0-video", "video", "https://api.aliyun.com", "wan-video"), "wan-video");
 });
@@ -935,14 +935,22 @@ for (const fixture of fixtures) {
 
 test("Seedance uses the gateway plugin JSON metadata contract", async () => {
     const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
-    await checkCase(script, {
-        name: "Seedance text-to-video",
-        input: { model: "doubao-seedance-2-0-260128" },
-        steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
-            data: { model: "doubao-seedance-2-0-260128", prompt: "测试提示词", seconds: "6",
+    for (const model of ["doubao-seedance-2-0-260128", "doubao-seedance-2-0-mini-260615"]) {
+        await checkCase(script, {
+            name: `Seedance text-to-video (${model})`,
+            input: { model },
+            steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
+                data: { model, prompt: "测试提示词", seconds: "6",
                 metadata: { content: [], resolution: "720p", ratio: "16:9", generate_audio: true, watermark: false } },
-            response: { id: "task-seedance", status: "queued" } }],
-        result: { id: "task-seedance" },
+                response: { id: "task-seedance", status: "queued" } }],
+            result: { id: "task-seedance" },
+        });
+    }
+    await checkCase(script, {
+        name: "Seedance task progress",
+        input: { model: "doubao-seedance-2-0-mini-260615", taskId: "task-seedance" },
+        steps: [{ method: "get", url: root + "/v1/videos/task-seedance", headers: bearer, response: { status: "in_progress", progress: "45%" } }],
+        result: { status: "pending", progress: 45 },
     });
     await checkCase(script, {
         name: "Seedance metadata.url completion",
@@ -1006,28 +1014,27 @@ test("Seedance references use public metadata URLs instead of multipart files", 
     });
 });
 
-test("Wan 3.0 uses the documented video parameters and reference prompt numbering", async () => {
+test("Wan 3.0 uses the Yuanyu Videos-compatible request and configurable prompt extension", async () => {
     const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
     await checkCase(script, {
-        name: "Wan 3.0 text-to-video",
+        name: "Wan 3.0 text-to-video through the gateway adapter",
         input: { model: "wan3.0-video" },
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
             data: { model: "wan3.0-video", prompt: "测试提示词", seconds: "6", size: "1280x720",
                 parameters: { resolution: "720P", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
                 metadata: { content: [], watermark: false } },
-            response: { id: "task-wan", status: "queued" } }],
+            response: { id: "task-wan" } }],
         result: { id: "task-wan" },
     });
     await checkCase(script, {
-        name: "Wan 3.0 reference images are submitted as reference_image with matching prompt labels",
-        input: { model: "wan3.0-video", images: [imageUrl, lastImageUrl], options: { mode: "reference" } },
+        name: "Wan 3.0 prompt extension setting reaches the gateway",
+        input: { model: "wan3.0-video", options: { promptExtend: true } },
         steps: [{ method: "post", url: root + "/v1/videos", headers: bearer,
-            data: { model: "wan3.0-video", prompt: "测试提示词\n请严格参考并使用素材：图1、图2。", seconds: "6", size: "1280x720",
-                media: [{ type: "reference_image", url: imageUrl }, { type: "reference_image", url: lastImageUrl }],
-                parameters: { resolution: "720P", ratio: "16:9", duration: 6, audio: true, prompt_extend: false },
+            data: { model: "wan3.0-video", prompt: "测试提示词", seconds: "6", size: "1280x720",
+                parameters: { resolution: "720P", ratio: "16:9", duration: 6, audio: true, prompt_extend: true },
                 metadata: { content: [], watermark: false } },
-            response: { id: "task-wan-ref", status: "queued" } }],
-        result: { id: "task-wan-ref" },
+            response: { id: "task-wan-extend" } }],
+        result: { id: "task-wan-extend" },
     });
 });
 

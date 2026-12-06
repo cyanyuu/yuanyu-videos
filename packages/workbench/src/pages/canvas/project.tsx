@@ -1023,6 +1023,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
             event.stopPropagation();
+            pendingSelectionRef.current = null;
             setMouseWorld(screenToCanvas(event.clientX, event.clientY));
             setConnecting({ nodeId, handleType });
             connectionTargetNodeIdRef.current = null;
@@ -1031,6 +1032,19 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         },
         [screenToCanvas, setConnecting],
     );
+
+    const handleConnectCreate = useCallback((event: ReactMouseEvent, nodeId: string) => {
+        event.preventDefault();
+        event.stopPropagation();
+        pendingSelectionRef.current = null;
+        setConnecting(null);
+        setConnectionTargetNodeId(null);
+        setSelectedConnectionId(null);
+        setPendingConnectionCreate({
+            connection: { nodeId, handleType: "source" },
+            position: screenToCanvas(event.clientX, event.clientY),
+        });
+    }, [screenToCanvas, setConnecting, setSelectedConnectionId]);
 
     const handleNodeResize = useCallback((nodeId: string, width: number, height: number, position?: Position) => {
         try { previewRef.current!.update((document) => ({ ...document, nodes: document.nodes.map((node) => (node.id === nodeId ? { ...node, width, height, position: position || node.position } : node)) })); }
@@ -1175,6 +1189,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             onHoverStart={handleNodeHoverStart}
                             onHoverEnd={handleNodeHoverEnd}
                             onConnectStart={handleConnectStart}
+                            onConnectCreate={handleConnectCreate}
                             onResizeStart={handleNodeResizeStart}
                             onResize={handleNodeResize}
                             onResizeEnd={handleNodeResizeEnd}

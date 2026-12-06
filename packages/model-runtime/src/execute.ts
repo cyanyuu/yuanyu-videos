@@ -25,7 +25,7 @@ export type ModelResults = {
     audio: Blob;
     text: string;
     video: { id: string } | { result: VideoScriptResult };
-    "video-query": { status: "pending" } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
+    "video-query": { status: "pending"; progress?: number } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
 };
 
 /** 读取服务提供的错误说明；纯文本响应直接作为说明，HTML 错误页不展示。 */
@@ -133,8 +133,11 @@ async function normalizeResult(action: ModelAction, result: unknown, run: ModelR
         }
         return { result: videoPluginResult(result) };
     }
-    const state = result as { status?: string; result?: unknown };
-    if (state?.status === "pending") return { status: "pending" };
+    const state = result as { status?: string; result?: unknown; progress?: unknown };
+    if (state?.status === "pending") {
+        const progress = Number(state.progress);
+        return { status: "pending", ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
+    }
     if (state?.status === "failed") return { status: "failed", message: getModelErrorMessage(state) };
     if (state?.status === "completed") return { status: "completed", result: videoPluginResult(state.result) };
     throw new ModelExecutionError("MODEL_RESULT_MISSING");

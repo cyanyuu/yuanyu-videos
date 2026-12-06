@@ -222,7 +222,8 @@ if (taskId) {
             }),
         };
     }
-    return { status: "pending" };
+    const progress = Number(String(state.progress ?? "").replace("%", ""));
+    return { status: "pending", ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
 }
 // 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
 if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
@@ -264,7 +265,7 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
                 ratio: options.ratio,
                 duration: Number(options.seconds),
                 audio: options.generateAudio,
-                prompt_extend: false,
+                prompt_extend: options.promptExtend,
             },
         } : {}),
         metadata: {

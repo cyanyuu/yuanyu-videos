@@ -16,6 +16,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {string} params.options.resolution 视频分辨率，如 720p、1080p",
         "@param {string} params.options.ratio 视频比例，如 16:9",
         "@param {boolean} params.options.generateAudio 是否生成音频",
+        "@param {boolean} params.options.promptExtend 是否扩写提示词",
         "@param {boolean} params.options.watermark 是否添加水印",
     ],
     text: [
@@ -64,6 +65,7 @@ const {
     resolution,
     ratio,
     generateAudio,
+    promptExtend,
     watermark,
 } = options;`,
     text: `const {

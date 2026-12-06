@@ -1,4 +1,4 @@
-import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, Video, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -17,6 +17,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ReferenceVideo } from "@workbench/types/media";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
@@ -24,18 +25,20 @@ const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, videos, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onRemoveVideo, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
     onPromptChange: (prompt: string) => void;
     references: ReferenceImage[];
+    videos: ReferenceVideo[];
     running: boolean;
     config: AiConfig;
     updateConfig: UpdateAiConfig;
     onGenerate: () => void;
     onAddFiles: (files: File[]) => void;
     onRemoveReference: (id: string) => void;
+    onRemoveVideo: (id: string) => void;
     onPreviewReference: (reference: ReferenceImage, references?: ReferenceImage[]) => void;
     onOpenPrompts: () => void;
     onOpenAssets: () => void;
@@ -48,6 +51,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const disabled = !prompt || running;
+    const videoFrames = type === "video" && config.videoMode !== "reference";
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -57,6 +61,12 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
             <div className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
+                {type === "video" ? <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 text-xs">
+                    <span className="font-medium text-foreground">{videoFrames ? "首尾帧" : "全能参考"}</span>
+                    <span className={videoFrames && references.length > 2 ? "text-destructive" : "text-muted-foreground"}>
+                        {videoFrames ? references.length > 2 ? "当前图片超过两张，请移除多余图片或切换全能参考模式" : "第 1 张为首帧，第 2 张为尾帧（可选）；不加图片则使用文生视频" : "图片作为内容与风格参考，不限定起止画面"}
+                    </span>
+                </div> : null}
                 <div
                     className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
                     onDragOver={(event) => event.preventDefault()}
@@ -83,6 +93,9 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                                                 ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
                                                 : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
                                         </button>
+                                        {type === "video" ? <span className={cn("pointer-events-none absolute inset-x-0 bottom-0 border-t bg-background/90 px-1 py-0.5 text-center text-[10px] font-medium", videoFrames && index > 1 ? "text-destructive" : "text-foreground")}>
+                                            {videoFrames ? index === 0 ? "首帧" : index === 1 ? "尾帧" : "多余图片" : `参考图 ${index + 1}`}
+                                        </span> : null}
                                         <button type="button" className="absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onRemoveReference(item.id)}>
                                             <X className="size-3" />
                                             <span className="sr-only">移除参考图</span>
@@ -94,11 +107,15 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                                         {item.storageKey
                                             ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-32" />
                                             : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-32 object-cover" /> : null}
-                                        <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">图片{index + 1} · {item.name}</div>
+                                        <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">{videoFrames ? index === 0 ? "首帧" : index === 1 ? "尾帧" : "多余图片" : `图片${index + 1}`} · {item.name}</div>
                                     </div>
                                 </TooltipContent>
                             </Tooltip>
                         ))}
+                        {type === "video" ? videos.map((item, index) => <div key={item.id} className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border bg-muted">
+                            <div className="grid size-full place-items-center text-muted-foreground"><Video className="size-5" /><span className="absolute inset-x-0 bottom-0 border-t bg-background/90 py-0.5 text-center text-[10px] font-medium text-foreground">{videoFrames ? "视频首帧" : `参考视频 ${index + 1}`}</span></div>
+                            <button type="button" className="absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onRemoveVideo(item.id)}><X className="size-3" /><span className="sr-only">移除参考视频</span></button>
+                        </div>) : null}
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
@@ -168,7 +185,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
             <input
                 ref={fileInput}
                 type="file"
-                accept="image/*"
+                accept="image/*,video/*"
                 multiple
                 className="hidden"
                 onChange={(event) => {

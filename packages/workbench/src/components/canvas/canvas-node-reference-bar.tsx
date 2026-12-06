@@ -26,7 +26,7 @@ export function CanvasNodeReferenceBar({ nodeId, scope, nodes, connectedNodes, o
         const imageCount = all.filter(({ node: item }) => item.type === CanvasNodeType.Image).length;
         const hasVideo = all.some(({ node: item }) => item.type === CanvasNodeType.Video);
         const label = framesMode
-            ? node.type === CanvasNodeType.Video ? "视频尾帧 → 首帧" : node.type === CanvasNodeType.Image ? (hasVideo ? "图片尾帧" : imageCount > 1 && index > 0 ? "尾帧图片" : "首帧图片") : "不支持的素材"
+            ? node.type === CanvasNodeType.Video ? "视频尾帧 → 首帧" : node.type === CanvasNodeType.Image ? (hasVideo ? "图片尾帧" : imageCount > 1 && index > 0 ? "尾帧图片" : "首帧图片") : node.type === CanvasNodeType.Text ? "提示词补充" : "不支持的素材"
             : node.type === CanvasNodeType.Video ? "参考视频" : node.type === CanvasNodeType.Image ? "参考图片" : node.type === CanvasNodeType.Audio ? "参考音频" : "文本参考";
         return { node, sourceNodeId, label };
     });
@@ -60,7 +60,7 @@ function ReferenceItem({ node, scope, label, onRemove }: { node: ReadonlyCanvasN
             else { popover?.abort(); setPopover(null); }
         }}>
             <HoverCard.Trigger asChild><div ref={trigger} tabIndex={0} aria-label={`${node.title}，${label}`} title={`${node.title}，${label}`} className="group flex w-[72px] shrink-0 flex-col items-center gap-1">
-                <span className="relative grid size-12 place-items-center overflow-hidden rounded-xl border" style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
+                <span className="relative grid size-12 place-items-center overflow-hidden rounded-xl border" title={node.type === CanvasNodeType.Text && label === "提示词补充" ? "文本内容会加入生成提示词，不占用首尾帧位置" : undefined} style={{ background: theme.toolbar.activeBg, borderColor: theme.toolbar.border }}>
                     {thumbnail && thumbnail !== failed ? <img src={thumbnail} alt="" onError={() => setFailed(thumbnail)} className="size-full object-cover" /> : <Icon className="size-4 opacity-65" />}
                 </span>
                 <span className="max-w-full truncate text-[9px] leading-3" style={{ color: theme.node.muted }}>{label}</span>

@@ -81,6 +81,7 @@ if (frames) {
     parameters.duration = Number(options.seconds);
     parameters.watermark = options.watermark;
     parameters.audio = options.generateAudio;
+    parameters.prompt_extend = options.promptExtend;
 } else {
     if (videos.length || images.length > 1 || audios.length > 1) {
         throw new Error("SCRIPT_VIDEO_REFERENCES_UNSUPPORTED");

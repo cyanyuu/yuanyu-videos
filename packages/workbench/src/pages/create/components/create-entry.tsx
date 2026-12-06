@@ -1,5 +1,5 @@
-import { Download, FolderPlus, ImagePlus, LoaderCircle, RotateCcw } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { CheckCircle2, Download, FolderPlus, ImagePlus, LoaderCircle, RotateCcw } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { StoredOutputAudio, StoredOutputImage, StoredOutputVideo } from "@infinite-canvas/shared/sync-records";
@@ -118,8 +118,8 @@ function ImageResult({ log, image, index, actions }: { log: ImageLog; image: Sto
 function VideoResults({ log, actions }: { log: VideoLog; actions: CreateEntryActions }) {
     if (log.video) return <VideoResult log={log} video={log.video} actions={actions} />;
     if (hasUnverifiedVideoTask(log)) return <div className="max-w-[480px] rounded-xl border p-4 text-sm text-muted-foreground">无法核实这项视频任务的原连接。请到提交时的渠道查看任务结果。</div>;
-    if (log.status === "pending" && !log.error) return <div className="max-w-[480px]"><PendingResult kind="video" /></div>;
-    if (log.status === "pending") return <div className="max-w-[480px]"><div className="grid aspect-video place-items-center rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">{log.error || "等待查询结果"}<Button className="mt-3" variant="outline" size="xs" onClick={() => actions.onWaitVideo(log)}>查询原任务</Button></div></div>;
+    if (log.status === "pending" && !log.error) return <div className="max-w-[480px]"><VideoPendingResult createdAt={log.createdAt} /></div>;
+    if (log.status === "pending") return <div className="max-w-[480px]"><div className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground"><VideoProgress createdAt={log.createdAt} /><p className="mt-3">{log.error || "等待查询结果"}</p><Button className="mt-3" variant="outline" size="xs" onClick={() => actions.onWaitVideo(log)}>查询原任务</Button></div></div>;
     return (
         <div className="max-w-[480px]">
             <ResultMessage tone="error" text={log.status === "interrupted" ? "页面已重新打开，无法确认这次生成的结果。" : log.error || "生成失败"} />
@@ -136,7 +136,7 @@ function VideoResult({ log, video, actions }: { log: VideoLog; video: StoredOutp
         <div className="max-w-[480px] overflow-hidden rounded-xl border bg-background">
             <MediaPlayer source={{ kind: "video", storageKey: video.storageKey, url: video.url, signal: actions.signal }} className="aspect-video w-full bg-black object-contain" />
             <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
-                <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{`${video.width} × ${video.height} · ${formatBytes(video.bytes)} · ${formatDuration(video.durationMs)}`}</p>
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" /><span>已完成</span><span className="truncate tabular-nums text-muted-foreground">{`${video.width} × ${video.height} · ${formatBytes(video.bytes)} · ${formatDuration(video.durationMs)}`}</span></div>
                 <div className="flex shrink-0 gap-1">
                     <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
                         setSaving(true);
@@ -188,6 +188,29 @@ function PendingResult({ kind }: { kind: "image" | "video" | "audio" }) {
             <Shimmer className="text-sm">正在生成…</Shimmer>
         </div>
     );
+}
+
+function VideoPendingResult({ createdAt }: { createdAt: number }) {
+    return <div className="flex aspect-video flex-col justify-center rounded-xl border border-dashed bg-muted/50 px-6"><VideoProgress createdAt={createdAt} /></div>;
+}
+
+function VideoProgress({ createdAt }: { createdAt: number }) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    const elapsed = Math.max(0, now - createdAt) / 1000;
+    const phase = elapsed < 2 ? { label: "提交中", value: 12 } : elapsed < 8 ? { label: "排队中", value: 28 } : {
+        label: "生成中", value: Math.min(90, 50 + Math.floor((elapsed - 8) / 10) * 5),
+    };
+    return <div role="status" aria-label={`视频${phase.label}，${phase.value}%`} className="w-full space-y-2 text-left">
+        <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span>{phase.label}</span><span className="tabular-nums">{phase.value}%</span></div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase.value}>
+            <div className="h-full rounded-full bg-foreground transition-[width] duration-700 ease-out" style={{ width: `${phase.value}%` }} />
+        </div>
+        <p className="text-xs text-muted-foreground">视频完成后会自动显示结果</p>
+    </div>;
 }
 
 function ResultMessage({ tone, text }: { tone: "error" | "muted"; text: string }) {

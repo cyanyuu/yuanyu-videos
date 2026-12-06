@@ -48,6 +48,7 @@ function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot
         seconds: input.seconds,
         vquality: input.vquality,
         generateAudio: input.generateAudio,
+        promptExtend: input.promptExtend,
         watermark: input.watermark,
         videoMode: input.videoMode,
         audioVoice: input.audioVoice,

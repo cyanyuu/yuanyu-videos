@@ -1,13 +1,14 @@
 import type { StoredOutputAudio, StoredOutputImage, StoredOutputVideo, WorkbenchVideoTask } from "@infinite-canvas/shared/sync-records";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ReferenceVideo } from "@workbench/types/media";
 import { normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceValue } from "@workbench/lib/audio-generation";
 
 export type CreateKind = "image" | "video" | "audio";
 export type CreateMode = CreateKind | "agent";
 
 export type ImageLogConfig = Pick<AiConfig, "model" | "imageModel" | "quality" | "size" | "count">;
-export type VideoLogConfig = Pick<AiConfig, "model" | "videoModel" | "size" | "vquality" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode">;
+export type VideoLogConfig = Pick<AiConfig, "model" | "videoModel" | "size" | "vquality" | "videoSeconds" | "videoGenerateAudio" | "videoPromptExtend" | "videoWatermark" | "videoMode">;
 export type AudioLogConfig = Pick<AiConfig, "model" | "audioModel" | "audioVoice" | "audioFormat" | "audioSpeed">;
 
 export type ImageLog = {
@@ -46,6 +47,7 @@ export type VideoLog = {
     model: string;
     config: VideoLogConfig;
     references: ReferenceImage[];
+    videos?: ReferenceVideo[];
     durationMs: number;
     size: string;
     resolution: string;
@@ -132,18 +134,18 @@ export function buildImageLog(prompt: string, model: string, config: AiConfig, r
     };
 }
 
-export function buildVideoLog(prompt: string, model: string, config: AiConfig, references: ReferenceImage[], sessionId: string): VideoLog {
+export function buildVideoLog(prompt: string, model: string, config: AiConfig, references: ReferenceImage[], sessionId: string, videos: ReferenceVideo[] = []): VideoLog {
     const logConfig: VideoLogConfig = {
         model: config.model, videoModel: config.videoModel, size: config.size,
         vquality: config.vquality, videoSeconds: config.videoSeconds,
-        videoGenerateAudio: config.videoGenerateAudio, videoWatermark: config.videoWatermark,
+        videoGenerateAudio: config.videoGenerateAudio, videoPromptExtend: config.videoPromptExtend, videoWatermark: config.videoWatermark,
         videoMode: config.videoMode === "reference" ? "reference" : "frames",
     };
     return {
         kind: "video", id: crypto.randomUUID(), generationId: crypto.randomUUID(), sessionId,
         createdAt: Date.now(), title: prompt.slice(0, 18) || "未命名", prompt,
         time: new Date().toLocaleString("zh-CN", { hour12: false }),
-        model, config: logConfig, references, durationMs: 0,
+        model, config: logConfig, references, videos, durationMs: 0,
         size: logConfig.size, resolution: logConfig.vquality, seconds: logConfig.videoSeconds,
         status: "pending",
     };

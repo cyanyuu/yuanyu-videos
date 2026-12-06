@@ -8,10 +8,11 @@ import { runModelCall } from "@workbench/services/api/model-plugin";
 import { hasToolCall, type ModelMessage } from "ai";
 import type { TextAgentResult } from "@workbench/services/api/text-agent";
 import type { ReferenceImage } from "@workbench/types/image";
+import type { ReferenceVideo } from "@workbench/types/media";
 import { agentTitle, deleteAgentThread, readAgentThreads, saveAgentThread, type CreateAgentItem, type CreateAgentThread } from "@workbench/services/create/agent-logs";
 import { createAgentSystemPrompt, createCreateAgentTools } from "./create-agent-tools";
 
-type SendOptions = { references: ReferenceImage[] };
+type SendOptions = { references: ReferenceImage[]; videos?: ReferenceVideo[] };
 type RunOptions = SendOptions & { visible?: boolean; notice?: string };
 
 function usageOf(usage: { inputTokens?: number; outputTokens?: number; outputTokenDetails?: { reasoningTokens?: number }; inputTokenDetails?: { cacheReadTokens?: number } }): AgentTokenUsage {
@@ -158,7 +159,7 @@ export function useCreateAgent({ config, openConfigDialog }: {
                         const id = nanoid();
                         const draft = event.toolName === "generate_image" || event.toolName === "generate_video" || event.toolName === "generate_audio";
                         toolItemIds.set(event.toolCallId, id);
-                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), references: draft ? options.references : undefined }]);
+                        update([...latest.items, { id, role: "tool", toolName: event.toolName, input: event.input, status: "running", createdAt: Date.now(), references: draft ? options.references : undefined, videos: draft ? options.videos : undefined }]);
                         commit(latest, true);
                     } else if (event.type === "tool-result") {
                         const id = toolItemIds.get(event.toolCallId);

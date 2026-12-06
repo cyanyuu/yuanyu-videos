@@ -29,6 +29,7 @@ const videoParams = {
     resolution: z.string().optional().describe("清晰度，如 720、1080"),
     seconds: z.number().optional().describe("视频时长（秒）"),
     generateAudio: z.boolean().optional().describe("是否生成声音"),
+    promptExtend: z.boolean().optional().describe("是否扩写提示词"),
     watermark: z.boolean().optional().describe("是否加水印"),
     mode: z.enum(["frames", "reference"]).optional().describe("首尾帧或全能参考模式"),
 };

@@ -37,6 +37,7 @@ export async function waitForVideoGenerationTask(config: AiConfig | (() => Promi
             error.name = "VideoTaskFailed";
             throw error;
         }
+        options?.onVideoProgress?.(state.progress);
         if (attempt === 119) break;
         await delay(2500, options?.signal);
     }
@@ -76,7 +77,7 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
             images,
             videos: mode === "reference" ? options?.videos?.map((video) => ({ url: video.url, storageKey: video.storageKey })) : undefined,
             audios: mode === "reference" ? options?.audios?.map((audio) => ({ url: audio.url, storageKey: audio.storageKey })) : undefined,
-            options: { seconds: clampVideoSeconds(config.videoSeconds, videoSecondsRangeForModel(model)), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), watermark: boolConfig(config.videoWatermark, false), mode },
+            options: { seconds: clampVideoSeconds(config.videoSeconds, videoSecondsRangeForModel(model)), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), promptExtend: boolConfig(config.videoPromptExtend, false), watermark: boolConfig(config.videoWatermark, false), mode },
         }, options);
         return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };
     } finally {

@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
-import { GripHorizontal, Puzzle } from "lucide-react";
+import { GripHorizontal, Plus, Puzzle } from "lucide-react";
 
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getNodeDefinition, getNodePluginId, readNodeResource, useNodeRegistryVersion } from "@workbench/lib/canvas/node-registry";
@@ -37,6 +37,7 @@ type CanvasNodeProps = {
     onHoverStart: (nodeId: string) => void;
     onHoverEnd: (nodeId: string) => void;
     onConnectStart: (event: React.MouseEvent, nodeId: string, handleType: "source" | "target") => void;
+    onConnectCreate: (event: React.MouseEvent, nodeId: string) => void;
     onResizeStart: (nodeId: string) => void;
     onResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onResizeEnd: (nodeId: string) => void;
@@ -70,6 +71,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onHoverStart,
     onHoverEnd,
     onConnectStart,
+    onConnectCreate,
     onResizeStart,
     onResize,
     onResizeEnd,
@@ -353,7 +355,10 @@ export const CanvasNode = React.memo(function CanvasNode({
             </div>
 
             {!referenceSelectionState && !isGroup ? <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} /> : null}
-            {!referenceSelectionState && (definition?.hasSourceHandle ?? true) ? <ConnectionHandleDot side="right" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "source")} /> : null}
+            {!referenceSelectionState && (definition?.hasSourceHandle ?? true) ? <>
+                <ConnectionHandleDot side="right" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "source")} />
+                <ConnectionAddButton visible={hovered || isSelected} onMouseDown={(event) => onConnectCreate(event, data.id)} />
+            </> : null}
 
             {/* Counter-scale the panel so its on-screen size stays constant while the canvas zooms. */}
             {showPanel && !isGroup && renderPanel ? (
@@ -408,5 +413,22 @@ function ConnectionHandleDot({ side, visible, onMouseDown }: { side: "left" | "r
         >
             <div className="size-3 rounded-full border-2 transition-all hover:scale-125" style={{ background: theme.node.panel, borderColor: theme.node.muted }} />
         </div>
+    );
+}
+
+function ConnectionAddButton({ visible, onMouseDown }: { visible: boolean; onMouseDown: (event: React.MouseEvent) => void }) {
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+
+    return (
+        <button
+            type="button"
+            aria-label="连接节点"
+            title="连接节点"
+            className={`absolute -right-[10px] top-1/2 z-40 grid size-5 -translate-y-1/2 place-items-center rounded-full border transition-all duration-150 hover:scale-110 ${visible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+            style={{ background: theme.node.panel, borderColor: theme.node.muted, color: theme.node.text }}
+            onMouseDown={onMouseDown}
+        >
+            <Plus className="size-3" />
+        </button>
     );
 }

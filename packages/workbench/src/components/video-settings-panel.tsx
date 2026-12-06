@@ -1,5 +1,6 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Slider } from "radix-ui";
+import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
@@ -23,7 +24,7 @@ export const videoSizeOptions = videoRatioOptions.map((item) => ({ value: item.v
 
 type VideoSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
+    onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoPromptExtend" | "videoWatermark" | "videoMode", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
@@ -33,6 +34,7 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const secondsRange = videoSecondsRangeForModel(config.videoModel || config.model);
     const seconds = Number(clampVideoSeconds(config.videoSeconds, secondsRange));
     const videoMode = normalizeVideoModeValue(config.videoMode);
+    const isWan3 = /(?:^|::)wan3(?:\.0)?(?:[-_]|$)/i.test(config.model || config.videoModel);
     const resolution = parseVideoResolution(config.vquality);
     const selectedRatio = inferVideoRatio(config.videoSize || "auto");
     const dimensions = readVideoDimensions(config.videoSize || "auto", resolution, selectedRatio);
@@ -108,6 +110,12 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         : <><div style={{ color: theme.node.text }}>参考素材输入</div><div>可连接视频、图片和音频，模型按参考素材生成。</div></>}
                 </div>
             </SettingGroup>
+            <SettingGroup title="声音" color={theme.node.muted}>
+                <SettingSwitch label="生成声音" checked={config.videoGenerateAudio !== "false"} onChange={(checked) => onConfigChange("videoGenerateAudio", String(checked))} theme={theme} />
+            </SettingGroup>
+            {isWan3 ? <SettingGroup title="Wan 提示词" color={theme.node.muted}>
+                <SettingSwitch label="扩写提示词" checked={config.videoPromptExtend === "true"} onChange={(checked) => onConfigChange("videoPromptExtend", String(checked))} theme={theme} />
+            </SettingGroup> : null}
         </div>
     );
 }
@@ -167,6 +175,13 @@ function SettingGroup({ title, color, children }: { title: string; color: string
             {children}
         </div>
     );
+}
+
+function SettingSwitch({ label, checked, onChange, theme }: { label: string; checked: boolean; onChange: (checked: boolean) => void; theme: CanvasTheme }) {
+    return <label className="flex items-center justify-between gap-3 text-sm" style={{ color: theme.node.text }}>
+        <span>{label}</span>
+        <Switch size="sm" aria-label={label} checked={checked} onCheckedChange={onChange} />
+    </label>;
 }
 
 function ResolutionInput({ value, theme, onChange }: { value: string; theme: CanvasTheme; onChange: (value: string) => void }) {

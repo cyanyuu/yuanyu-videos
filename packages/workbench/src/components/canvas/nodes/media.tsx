@@ -10,12 +10,19 @@ import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 
 export function MediaContent({ ctx }: CanvasNodeContentProps) {
     const { node, theme } = ctx;
-    if (node.metadata?.status === "loading") return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
-            <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
-            <span className="text-[10px] tracking-[0.2em]">生成中</span>
-        </div>
-    );
+    if (node.metadata?.status === "loading") {
+        const progress = typeof node.metadata.progress === "number" ? node.metadata.progress : undefined;
+        return (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-8" style={{ color: theme.node.activeStroke }}>
+                <div className="w-full max-w-56 space-y-2">
+                    <div className="flex items-center justify-between text-xs"><span>{progress === undefined ? "获取任务进度" : "生成中"}</span><span className="tabular-nums">{progress === undefined ? "" : `${Math.round(progress)}%`}</span></div>
+                    <div className="h-1.5 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
+                        <div className={`h-full rounded-full transition-[width] duration-500 ${progress === undefined ? "w-1/3 animate-pulse" : ""}`} style={{ background: theme.node.activeStroke, ...(progress === undefined ? {} : { width: `${progress}%` }) }} />
+                    </div>
+                </div>
+            </div>
+        );
+    }
     if (node.metadata?.status === "error") return (
         <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
             <div className="text-xs leading-5 text-red-300">{node.metadata.errorDetails || "生成失败"}</div>

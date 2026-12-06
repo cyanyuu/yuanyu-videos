@@ -35,6 +35,7 @@ export type AiConfig = {
     videoSeconds: string;
     vquality: string;
     videoGenerateAudio: string;
+    videoPromptExtend: string;
     videoWatermark: string;
     videoMode: string;
     systemPrompt: string;
@@ -75,6 +76,7 @@ export const defaultConfig: AiConfig = {
     videoSeconds: "6",
     vquality: "720",
     videoGenerateAudio: "true",
+    videoPromptExtend: "false",
     videoWatermark: "false",
     videoMode: "frames",
     systemPrompt: "",
