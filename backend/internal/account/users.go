@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"errors"
@@ -9,27 +9,31 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+
+	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
-func (a *App) setupStatus(c *gin.Context) {
-	var setup SystemSetup
+func (a *Service) SetupStatus(c *gin.Context) {
+	var setup database.SystemSetup
 	if a.db.First(&setup, 1).Error != nil {
-		fail(c, 503, "Setup status unavailable")
+		httpx.Fail(c, 503, "Setup status unavailable")
 		return
 	}
-	response(c, 200, gin.H{"initialized": setup.Initialized})
+	httpx.JSON(c, 200, gin.H{"initialized": setup.Initialized})
 }
 
-func (a *App) initializeSetup(c *gin.Context) {
+func (a *Service) InitializeSetup(c *gin.Context) {
 	var input struct {
 		Username        string `json:"username"`
 		Password        string `json:"password"`
 		ConfirmPassword string `json:"confirmPassword"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	if a.authLimited(c, "initial-setup:"+c.ClientIP()) {
+	if a.AuthLimited(c, "initial-setup:"+c.ClientIP()) {
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(input.Username))
@@ -39,30 +43,30 @@ func (a *App) initializeSetup(c *gin.Context) {
 			usernameValid = false
 		}
 	}
-	if !usernameValid || !passwordValid(input.Password) {
-		fail(c, 400, "Use a 3 to 64 character username and a password of 8 to 128 characters with letters, numbers, and symbols")
+	if !usernameValid || !PasswordValid(input.Password) {
+		httpx.Fail(c, 400, "Use a 3 to 64 character username and a password of 8 to 128 characters with letters, numbers, and symbols")
 		return
 	}
 	if input.Password != input.ConfirmPassword {
-		fail(c, 400, "Passwords do not match")
+		httpx.Fail(c, 400, "Passwords do not match")
 		return
 	}
-	token := randomToken()
+	token := common.RandomToken()
 	now := time.Now()
-	user := User{Email: "admin:" + username, LoginName: &username, Password: passwordHash(input.Password), Verified: true, Admin: true}
+	user := database.User{Email: "admin:" + username, LoginName: &username, Password: HashPassword(input.Password), Verified: true, Admin: true}
 	input.Password = ""
 	input.ConfirmPassword = ""
-	session := Session{ID: digest(token), AuthVersion: user.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
+	session := database.Session{ID: common.Digest(token), AuthVersion: user.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
 	err := a.db.Transaction(func(tx *gorm.DB) error {
-		var setup SystemSetup
-		if err := lockForUpdate(tx).First(&setup, 1).Error; err != nil {
+		var setup database.SystemSetup
+		if err := database.LockForUpdate(tx).First(&setup, 1).Error; err != nil {
 			return err
 		}
 		if setup.Initialized {
 			return errors.New("setup already completed")
 		}
 		var admins int64
-		if err := tx.Model(&User{}).Where("admin = ?", true).Count(&admins).Error; err != nil {
+		if err := tx.Model(&database.User{}).Where("admin = ?", true).Count(&admins).Error; err != nil {
 			return err
 		}
 		if admins != 0 {
@@ -78,19 +82,19 @@ func (a *App) initializeSetup(c *gin.Context) {
 		return tx.Model(&setup).Update("initialized", true).Error
 	})
 	if err != nil {
-		fail(c, 409, "Initial setup is already completed or unavailable")
+		httpx.Fail(c, 409, "Initial setup is already completed or unavailable")
 		return
 	}
 	a.cookie(c, token, 7*24*3600)
-	a.audit("initial_administrator_created", user.ID, c)
-	response(c, 201, gin.H{"user": a.publicUser(c, user)})
+	Audit("initial_administrator_created", user.ID, c)
+	httpx.JSON(c, 201, gin.H{"user": a.publicUser(c, user)})
 }
 
-func (a *App) administrator() gin.HandlerFunc {
+func (a *Service) Administrator() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		u := currentUser(c)
+		u := httpx.User(c)
 		if !u.Admin || strings.HasPrefix(u.Email, "yuanyu:") {
-			fail(c, 403, "Administrator access required")
+			httpx.Fail(c, 403, "Administrator access required")
 			c.Abort()
 			return
 		}
@@ -98,14 +102,14 @@ func (a *App) administrator() gin.HandlerFunc {
 	}
 }
 
-func (a *App) grantAdmin(email string) error {
+func (a *Service) GrantAdmin(email string) error {
 	email, valid := emailAddress(email)
 	if !valid {
 		return errors.New("a verified local account email is required")
 	}
 	return a.db.Transaction(func(tx *gorm.DB) error {
-		var u User
-		if err := lockForUpdate(tx).Where("email = ? AND verified = ? AND disabled = ?", email, true, false).First(&u).Error; err != nil {
+		var u database.User
+		if err := database.LockForUpdate(tx).Where("email = ? AND verified = ? AND disabled = ?", email, true, false).First(&u).Error; err != nil {
 			return err
 		}
 		if u.Password == "" {
@@ -114,24 +118,24 @@ func (a *App) grantAdmin(email string) error {
 		if err := tx.Model(&u).Updates(map[string]any{"admin": true, "auth_version": gorm.Expr("auth_version + ?", 1)}).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", u.ID).Delete(&Session{}).Error
+		return tx.Where("user_id = ?", u.ID).Delete(&database.Session{}).Error
 	})
 }
 
-func (a *App) listUsers(c *gin.Context) {
+func (a *Service) ListUsers(c *gin.Context) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if err != nil || page < 1 || page > int(^uint(0)>>1)/20 {
-		fail(c, 400, "Invalid page")
+		httpx.Fail(c, 400, "Invalid page")
 		return
 	}
-	query := a.db.Model(&User{})
+	query := a.db.Model(&database.User{})
 	if email := strings.TrimSpace(c.Query("email")); email != "" {
 		query = query.Where("email = ? OR login_name = ?", email, strings.ToLower(email))
 	}
 	var total int64
-	var users []User
+	var users []database.User
 	if query.Count(&total).Error != nil || query.Order("id DESC").Limit(20).Offset((page-1)*20).Find(&users).Error != nil {
-		fail(c, 503, "User management unavailable")
+		httpx.Fail(c, 503, "User management unavailable")
 		return
 	}
 	items := make([]gin.H, 0, len(users))
@@ -146,43 +150,43 @@ func (a *App) listUsers(c *gin.Context) {
 		}
 		items = append(items, gin.H{"id": u.ID, "identity": identity, "provider": provider, "verified": u.Verified, "disabled": u.Disabled, "admin": u.Admin, "usedBytes": u.UsedBytes})
 	}
-	response(c, 200, gin.H{"users": items, "total": total, "page": page, "hasMore": int64((page-1)*20+len(items)) < total})
+	httpx.JSON(c, 200, gin.H{"users": items, "total": total, "page": page, "hasMore": int64((page-1)*20+len(items)) < total})
 }
 
-func (a *App) manageUser(c *gin.Context) {
+func (a *Service) ManageUser(c *gin.Context) {
 	var input struct{ Action, CurrentPassword string }
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	actor := currentUser(c)
-	if a.authLimited(c, "admin:"+strconv.FormatUint(uint64(actor.ID), 10)) {
+	actor := httpx.User(c)
+	if a.AuthLimited(c, "admin:"+strconv.FormatUint(uint64(actor.ID), 10)) {
 		return
 	}
-	if len(input.CurrentPassword) > 512 || !passwordMatch(actor.Password, input.CurrentPassword) {
-		a.audit("admin_reauthentication_failed", actor.ID, c)
-		fail(c, 403, "Current administrator password is incorrect")
+	if len(input.CurrentPassword) > 512 || !PasswordMatches(actor.Password, input.CurrentPassword) {
+		Audit("admin_reauthentication_failed", actor.ID, c)
+		httpx.Fail(c, 403, "Current administrator password is incorrect")
 		return
 	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 || uint(id) == actor.ID {
-		fail(c, 400, "Cannot manage this account")
+		httpx.Fail(c, 400, "Cannot manage this account")
 		return
 	}
 	if input.Action != "enable" && input.Action != "disable" && input.Action != "revoke_sessions" {
-		fail(c, 400, "Invalid user action")
+		httpx.Fail(c, 400, "Invalid user action")
 		return
 	}
 	err = a.db.Transaction(func(tx *gorm.DB) error {
 		// Recheck the actor inside the transaction, so a revoked session cannot authorize a queued action.
-		var current User
-		if err := lockForUpdate(tx).First(&current, actor.ID).Error; err != nil {
+		var current database.User
+		if err := database.LockForUpdate(tx).First(&current, actor.ID).Error; err != nil {
 			return err
 		}
 		if current.Disabled || !current.Admin || current.AuthVersion != actor.AuthVersion {
 			return errors.New("administrator session changed")
 		}
-		var target User
-		if err := lockForUpdate(tx).First(&target, id).Error; err != nil {
+		var target database.User
+		if err := database.LockForUpdate(tx).First(&target, id).Error; err != nil {
 			return err
 		}
 		if target.Admin {
@@ -195,12 +199,12 @@ func (a *App) manageUser(c *gin.Context) {
 		if err := tx.Model(&target).Updates(changes).Error; err != nil {
 			return err
 		}
-		return tx.Where("user_id = ?", target.ID).Delete(&Session{}).Error
+		return tx.Where("user_id = ?", target.ID).Delete(&database.Session{}).Error
 	})
 	if err != nil {
-		fail(c, 409, "User action rejected; reload and retry")
+		httpx.Fail(c, 409, "User action rejected; reload and retry")
 		return
 	}
 	slog.Info("user management event", "actor_user_id", actor.ID, "target_user_id", id, "action", input.Action, "ip", c.ClientIP())
-	response(c, 200, gin.H{"message": "User updated"})
+	httpx.JSON(c, 200, gin.H{"message": "User updated"})
 }

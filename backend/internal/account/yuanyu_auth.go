@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"bytes"
@@ -16,9 +16,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
-const yuanyuOrigin = "https://yuanyuapi.cyanyuu.com"
+const YuanyuOrigin = "https://yuanyuapi.cyanyuu.com"
 
 var errYuanyuUnauthorized = errors.New("upstream authentication rejected")
 
@@ -74,12 +76,12 @@ func (identity *yuanyuIdentity) request(ctx context.Context, method, path string
 		}
 		body = bytes.NewReader(data)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, yuanyuOrigin+path, body)
+	request, err := http.NewRequestWithContext(ctx, method, YuanyuOrigin+path, body)
 	if err != nil {
 		return result, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Origin", yuanyuOrigin)
+	request.Header.Set("Origin", YuanyuOrigin)
 	request.Header.Set("User-Agent", "YuanyuStudio")
 	if identity.access != "" {
 		request.Header.Set("Authorization", "Bearer "+identity.access)
@@ -118,35 +120,35 @@ func (identity *yuanyuIdentity) profile(ctx context.Context) (yuanyuResult, erro
 	return identity.request(ctx, http.MethodGet, "/api/user/self", nil)
 }
 
-func (a *App) loginYuanyu(c *gin.Context) {
+func (a *Service) LoginYuanyu(c *gin.Context) {
 	var input struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
 	input.Username = strings.TrimSpace(input.Username)
-	if a.authLimited(c, input.Username) {
+	if a.AuthLimited(c, input.Username) {
 		return
 	}
 	if input.Username == "" || input.Password == "" {
-		fail(c, 401, "Invalid username or password")
+		httpx.Fail(c, 401, "Invalid username or password")
 		return
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		fail(c, 503, "Sign in temporarily unavailable")
+		httpx.Fail(c, 503, "Sign in temporarily unavailable")
 		return
 	}
-	client := *a.relay
+	client := *a.client
 	client.Jar = jar
 	identity := &yuanyuIdentity{client: &client, expiresAt: time.Now().Add(7 * 24 * time.Hour)}
 	result, err := identity.request(c.Request.Context(), http.MethodPost, "/api/user/login", input)
 	input.Password = ""
 	if err != nil {
-		a.audit("yuanyu_login_failed", 0, c)
-		fail(c, 401, "Invalid username or password, or Yuanyu sign-in verification is required")
+		Audit("yuanyu_login_failed", 0, c)
+		httpx.Fail(c, 401, "Invalid username or password, or Yuanyu sign-in verification is required")
 		return
 	}
 	if result.Data.RequireVerification || result.Data.RequireTwoFA {
@@ -163,45 +165,45 @@ func (a *App) loginYuanyu(c *gin.Context) {
 				}
 			}
 			if !allowsCode {
-				fail(c, 401, "This Yuanyu account requires a verification method unavailable in Studio")
+				httpx.Fail(c, 401, "This Yuanyu account requires a verification method unavailable in Studio")
 				return
 			}
 		}
 		a.setPendingIdentity(c, identity)
-		response(c, 200, gin.H{"verificationRequired": true})
+		httpx.JSON(c, 200, gin.H{"verificationRequired": true})
 		return
 	}
 	a.completeYuanyuLogin(c, identity, result)
 }
 
-func (a *App) setPendingIdentity(c *gin.Context, identity *yuanyuIdentity) {
-	if previous, err := c.Cookie(a.cookieName() + "_login"); err == nil {
-		a.identities.Delete("pending:" + digest(previous))
+func (a *Service) setPendingIdentity(c *gin.Context, identity *yuanyuIdentity) {
+	if previous, err := c.Cookie(a.CookieName() + "_login"); err == nil {
+		a.identities.Delete("pending:" + common.Digest(previous))
 	}
-	token := randomToken()
-	a.identities.Store("pending:"+digest(token), identity)
-	http.SetCookie(c.Writer, &http.Cookie{Name: a.cookieName() + "_login", Value: token, Path: "/", HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
+	token := common.RandomToken()
+	a.identities.Store("pending:"+common.Digest(token), identity)
+	http.SetCookie(c.Writer, &http.Cookie{Name: a.CookieName() + "_login", Value: token, Path: "/", HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
 }
 
-func (a *App) verifyYuanyu(c *gin.Context) {
+func (a *Service) VerifyYuanyu(c *gin.Context) {
 	var input struct{ Code string }
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	token, _ := c.Cookie(a.cookieName() + "_login")
-	if a.authLimited(c, "verification:"+digest(token)) {
+	token, _ := c.Cookie(a.CookieName() + "_login")
+	if a.AuthLimited(c, "verification:"+common.Digest(token)) {
 		return
 	}
-	value, found := a.identities.LoadAndDelete("pending:" + digest(token))
+	value, found := a.identities.LoadAndDelete("pending:" + common.Digest(token))
 	if !found {
-		fail(c, 401, "Sign in required")
+		httpx.Fail(c, 401, "Sign in required")
 		return
 	}
 	identity := value.(*yuanyuIdentity)
 	identity.mu.Lock()
 	defer identity.mu.Unlock()
 	if time.Now().After(identity.expiresAt) {
-		fail(c, 401, "Sign in required")
+		httpx.Fail(c, 401, "Sign in required")
 		return
 	}
 	path := "/api/user/login/2fa"
@@ -213,50 +215,50 @@ func (a *App) verifyYuanyu(c *gin.Context) {
 	}
 	result, err := identity.request(c.Request.Context(), http.MethodPost, path, data)
 	if err != nil || result.Data.RequireVerification || result.Data.RequireTwoFA {
-		a.audit("yuanyu_verification_failed", 0, c)
-		fail(c, 401, "Verification failed; sign in again")
+		Audit("yuanyu_verification_failed", 0, c)
+		httpx.Fail(c, 401, "Verification failed; sign in again")
 		return
 	}
 	identity.expiresAt = time.Now().Add(7 * 24 * time.Hour)
 	a.completeYuanyuLogin(c, identity, result)
 }
 
-func (a *App) beginYuanyuLink(c *gin.Context) {
+func (a *Service) BeginYuanyuLink(c *gin.Context) {
 	var input struct {
 		CurrentPassword string `json:"currentPassword"`
 		Username        string `json:"username"`
 		Password        string `json:"password"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	user := currentUser(c)
-	if a.authLimited(c, "yuanyu-link:"+strconv.FormatUint(uint64(user.ID), 10)) {
+	user := httpx.User(c)
+	if a.AuthLimited(c, "yuanyu-link:"+strconv.FormatUint(uint64(user.ID), 10)) {
 		return
 	}
-	if user.Password == "" || len(input.CurrentPassword) > 512 || !passwordMatch(user.Password, input.CurrentPassword) {
-		a.audit("yuanyu_link_reauthentication_failed", user.ID, c)
-		fail(c, 403, "Current account password is incorrect")
+	if user.Password == "" || len(input.CurrentPassword) > 512 || !PasswordMatches(user.Password, input.CurrentPassword) {
+		Audit("yuanyu_link_reauthentication_failed", user.ID, c)
+		httpx.Fail(c, 403, "Current account password is incorrect")
 		return
 	}
 	input.Username = strings.TrimSpace(input.Username)
 	if input.Username == "" || input.Password == "" {
-		fail(c, 401, "Invalid username or password")
+		httpx.Fail(c, 401, "Invalid username or password")
 		return
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		fail(c, 503, "Sign in temporarily unavailable")
+		httpx.Fail(c, 503, "Sign in temporarily unavailable")
 		return
 	}
-	client := *a.relay
+	client := *a.client
 	client.Jar = jar
 	identity := &yuanyuIdentity{client: &client, expiresAt: time.Now().Add(10 * time.Minute)}
 	result, err := identity.request(c.Request.Context(), http.MethodPost, "/api/user/login", gin.H{"username": input.Username, "password": input.Password})
 	input.Password = ""
 	if err != nil {
-		a.audit("yuanyu_link_authentication_failed", user.ID, c)
-		fail(c, 401, "Invalid username or password, or Yuanyu sign-in verification is required")
+		Audit("yuanyu_link_authentication_failed", user.ID, c)
+		httpx.Fail(c, 401, "Invalid username or password, or Yuanyu sign-in verification is required")
 		return
 	}
 	if result.Data.RequireVerification || result.Data.RequireTwoFA {
@@ -267,46 +269,46 @@ func (a *App) beginYuanyuLink(c *gin.Context) {
 			}
 		}
 		if result.Data.RequireVerification && !allowsCode {
-			fail(c, 401, "This Yuanyu account requires a verification method unavailable in Studio")
+			httpx.Fail(c, 401, "This Yuanyu account requires a verification method unavailable in Studio")
 			return
 		}
 		identity.flow = result.Data.FlowToken
 		if result.Data.ExpiresAt > 0 {
 			identity.expiresAt = time.Unix(result.Data.ExpiresAt, 0)
 		}
-		if previous, err := c.Cookie(a.cookieName() + "_link"); err == nil {
-			a.identities.Delete("link:" + digest(previous))
+		if previous, err := c.Cookie(a.CookieName() + "_link"); err == nil {
+			a.identities.Delete("link:" + common.Digest(previous))
 		}
-		token := randomToken()
+		token := common.RandomToken()
 		session := c.MustGet("session").(string)
-		a.identities.Store("link:"+digest(token), yuanyuLinkChallenge{identity: identity, userID: user.ID, session: session, version: user.AuthVersion})
-		http.SetCookie(c.Writer, &http.Cookie{Name: a.cookieName() + "_link", Value: token, Path: "/", HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode, Expires: identity.expiresAt})
-		response(c, 200, gin.H{"verificationRequired": true})
+		a.identities.Store("link:"+common.Digest(token), yuanyuLinkChallenge{identity: identity, userID: user.ID, session: session, version: user.AuthVersion})
+		http.SetCookie(c.Writer, &http.Cookie{Name: a.CookieName() + "_link", Value: token, Path: "/", HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode, Expires: identity.expiresAt})
+		httpx.JSON(c, 200, gin.H{"verificationRequired": true})
 		return
 	}
 	a.completeYuanyuLink(c, identity, result, user, c.MustGet("session").(string))
 }
 
-func (a *App) verifyYuanyuLink(c *gin.Context) {
+func (a *Service) VerifyYuanyuLink(c *gin.Context) {
 	var input struct {
 		Code string `json:"code"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	user := currentUser(c)
-	token, _ := c.Cookie(a.cookieName() + "_link")
-	if a.authLimited(c, "yuanyu-link-verify:"+digest(token)) {
+	user := httpx.User(c)
+	token, _ := c.Cookie(a.CookieName() + "_link")
+	if a.AuthLimited(c, "yuanyu-link-verify:"+common.Digest(token)) {
 		return
 	}
-	value, found := a.identities.LoadAndDelete("link:" + digest(token))
+	value, found := a.identities.LoadAndDelete("link:" + common.Digest(token))
 	if !found {
-		fail(c, 401, "Account link expired; start again")
+		httpx.Fail(c, 401, "Account link expired; start again")
 		return
 	}
 	challenge := value.(yuanyuLinkChallenge)
 	if challenge.userID != user.ID || challenge.session != c.MustGet("session").(string) || challenge.version != user.AuthVersion || time.Now().After(challenge.identity.expiresAt) {
-		fail(c, 401, "Account link expired; start again")
+		httpx.Fail(c, 401, "Account link expired; start again")
 		return
 	}
 	identity := challenge.identity
@@ -321,149 +323,149 @@ func (a *App) verifyYuanyuLink(c *gin.Context) {
 	}
 	result, err := identity.request(c.Request.Context(), http.MethodPost, path, data)
 	if err != nil || result.Data.RequireVerification || result.Data.RequireTwoFA {
-		a.audit("yuanyu_link_verification_failed", user.ID, c)
-		fail(c, 401, "Verification failed; restart account linking")
+		Audit("yuanyu_link_verification_failed", user.ID, c)
+		httpx.Fail(c, 401, "Verification failed; restart account linking")
 		return
 	}
 	a.completeYuanyuLink(c, identity, result, user, challenge.session)
 }
 
-func (a *App) completeYuanyuLink(c *gin.Context, identity *yuanyuIdentity, result yuanyuResult, user User, oldSession string) {
+func (a *Service) completeYuanyuLink(c *gin.Context, identity *yuanyuIdentity, result yuanyuResult, user database.User, oldSession string) {
 	identity.access = result.Data.AccessToken
 	identity.user = result.Data.User
 	if identity.user.ID == 0 {
 		identity.user = result.Data.yuanyuUser
 	}
 	if identity.user.ID == 0 {
-		fail(c, 401, "Yuanyu account verification failed")
+		httpx.Fail(c, 401, "Yuanyu account verification failed")
 		return
 	}
 	profile, err := identity.profile(c.Request.Context())
 	if err != nil || profile.Data.ID != identity.user.ID || profile.Data.Status != 1 {
-		fail(c, 401, "Yuanyu account verification failed")
+		httpx.Fail(c, 401, "Yuanyu account verification failed")
 		return
 	}
 	identity.user = profile.Data.yuanyuUser
-	var linked YuanyuAccount
+	var linked database.YuanyuAccount
 	err = a.db.Where("yuanyu_id = ?", identity.user.ID).First(&linked).Error
 	if err == nil {
-		fail(c, 409, "This Yuanyu account is already linked")
+		httpx.Fail(c, 409, "This Yuanyu account is already linked")
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, 503, "Account link unavailable")
+		httpx.Fail(c, 503, "Account link unavailable")
 		return
 	}
-	newToken := randomToken()
+	newToken := common.RandomToken()
 	now := time.Now()
-	newSession := Session{ID: digest(newToken), UserID: user.ID, AuthVersion: user.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
+	newSession := database.Session{ID: common.Digest(newToken), UserID: user.ID, AuthVersion: user.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
 	err = a.db.Transaction(func(tx *gorm.DB) error {
-		var current User
-		if err := lockForUpdate(tx).First(&current, user.ID).Error; err != nil {
+		var current database.User
+		if err := database.LockForUpdate(tx).First(&current, user.ID).Error; err != nil {
 			return err
 		}
 		if current.Password == "" || current.Disabled || !current.Verified || current.AuthVersion != user.AuthVersion {
 			return errors.New("account changed")
 		}
-		var session Session
+		var session database.Session
 		if err := tx.Where("id = ? AND user_id = ? AND auth_version = ? AND expires_at > ?", oldSession, user.ID, user.AuthVersion, now).First(&session).Error; err != nil {
 			return err
 		}
-		var existing YuanyuAccount
+		var existing database.YuanyuAccount
 		if err := tx.Where("yuanyu_id = ? OR user_id = ?", identity.user.ID, user.ID).First(&existing).Error; err == nil {
 			return errors.New("account identity already linked")
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		link := YuanyuAccount{UserID: user.ID, YuanyuID: identity.user.ID, Username: identity.user.Username, Email: identity.user.Email}
+		link := database.YuanyuAccount{UserID: user.ID, YuanyuID: identity.user.ID, Username: identity.user.Username, Email: identity.user.Email}
 		if err := tx.Create(&link).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("user_id = ?", user.ID).Delete(&Session{}).Error; err != nil {
+		if err := tx.Where("user_id = ?", user.ID).Delete(&database.Session{}).Error; err != nil {
 			return err
 		}
 		return tx.Create(&newSession).Error
 	})
 	if err != nil {
-		fail(c, 409, "Account link could not be completed; reload and retry")
+		httpx.Fail(c, 409, "Account link could not be completed; reload and retry")
 		return
 	}
-	if previous, err := c.Cookie(a.cookieName()); err == nil {
-		a.identities.Delete(digest(previous))
+	if previous, err := c.Cookie(a.CookieName()); err == nil {
+		a.identities.Delete(common.Digest(previous))
 	}
 	a.cookie(c, newToken, 7*24*3600)
-	http.SetCookie(c.Writer, &http.Cookie{Name: a.cookieName() + "_link", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
-	a.audit("yuanyu_account_linked", user.ID, c)
-	response(c, 200, gin.H{"message": "Yuanyu account linked"})
+	http.SetCookie(c.Writer, &http.Cookie{Name: a.CookieName() + "_link", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
+	Audit("yuanyu_account_linked", user.ID, c)
+	httpx.JSON(c, 200, gin.H{"message": "Yuanyu account linked"})
 }
 
-func (a *App) completeYuanyuLogin(c *gin.Context, identity *yuanyuIdentity, result yuanyuResult) {
+func (a *Service) completeYuanyuLogin(c *gin.Context, identity *yuanyuIdentity, result yuanyuResult) {
 	identity.access = result.Data.AccessToken
 	identity.user = result.Data.User
 	if identity.user.ID == 0 {
 		identity.user = result.Data.yuanyuUser
 	}
 	if identity.user.ID == 0 {
-		fail(c, 401, "Yuanyu sign-in did not complete")
+		httpx.Fail(c, 401, "Yuanyu sign-in did not complete")
 		return
 	}
 	profile, err := identity.profile(c.Request.Context())
 	if err != nil || profile.Data.ID != identity.user.ID || profile.Data.Status != 1 {
-		fail(c, 401, "Yuanyu sign-in did not complete")
+		httpx.Fail(c, 401, "Yuanyu sign-in did not complete")
 		return
 	}
 	identity.user = profile.Data.yuanyuUser
 	// This reserved, non-email identity key binds only provider + immutable ID.
 	// Never join accounts by a mutable or unverified upstream email address.
 	key := "yuanyu:" + strconv.FormatUint(uint64(identity.user.ID), 10)
-	var u User
-	var linked YuanyuAccount
+	var u database.User
+	var linked database.YuanyuAccount
 	err = a.db.Where("yuanyu_id = ?", identity.user.ID).First(&linked).Error
 	if err == nil {
 		err = a.db.First(&u, linked.UserID).Error
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		u = User{Email: key, Verified: true}
+		u = database.User{Email: key, Verified: true}
 		err = a.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&u).Error
 		if err == nil {
-			u = User{}
+			u = database.User{}
 			err = a.db.Where("email = ?", key).First(&u).Error
 		}
 	}
 	if err != nil {
-		fail(c, 503, "Sign in temporarily unavailable")
+		httpx.Fail(c, 503, "Sign in temporarily unavailable")
 		return
 	}
 	if u.Disabled {
-		fail(c, 401, "Sign in required")
+		httpx.Fail(c, 401, "Sign in required")
 		return
 	}
-	token := randomToken()
+	token := common.RandomToken()
 	now := time.Now()
-	session := Session{ID: digest(token), UserID: u.ID, AuthVersion: u.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: identity.expiresAt}
+	session := database.Session{ID: common.Digest(token), UserID: u.ID, AuthVersion: u.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: identity.expiresAt}
 	err = a.db.Transaction(func(tx *gorm.DB) error {
-		if old, err := c.Cookie(a.cookieName()); err == nil {
-			if err = tx.Where("id = ?", digest(old)).Delete(&Session{}).Error; err != nil {
+		if old, err := c.Cookie(a.CookieName()); err == nil {
+			if err = tx.Where("id = ?", common.Digest(old)).Delete(&database.Session{}).Error; err != nil {
 				return err
 			}
 		}
 		return tx.Create(&session).Error
 	})
 	if err != nil {
-		fail(c, 503, "Sign in temporarily unavailable")
+		httpx.Fail(c, 503, "Sign in temporarily unavailable")
 		return
 	}
-	if old, err := c.Cookie(a.cookieName()); err == nil {
-		a.identities.Delete(digest(old))
+	if old, err := c.Cookie(a.CookieName()); err == nil {
+		a.identities.Delete(common.Digest(old))
 	}
 	a.identities.Store(session.ID, identity)
 	a.cookie(c, token, 7*24*3600)
-	http.SetCookie(c.Writer, &http.Cookie{Name: a.cookieName() + "_login", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
-	a.audit("yuanyu_login_succeeded", u.ID, c)
-	response(c, 200, gin.H{"user": a.publicUser(c, u)})
+	http.SetCookie(c.Writer, &http.Cookie{Name: a.CookieName() + "_login", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
+	Audit("yuanyu_login_succeeded", u.ID, c)
+	httpx.JSON(c, 200, gin.H{"user": a.publicUser(c, u)})
 }
 
-func (a *App) validateYuanyu(c *gin.Context, session string, user User) bool {
+func (a *Service) validateYuanyu(c *gin.Context, session string, user database.User) bool {
 	value, found := a.identities.Load(session)
 	if !found {
 		return false
@@ -480,7 +482,7 @@ func (a *App) validateYuanyu(c *gin.Context, session string, user User) bool {
 		return false
 	}
 	if user.Email != "yuanyu:"+strconv.FormatUint(uint64(profile.Data.ID), 10) {
-		var linked YuanyuAccount
+		var linked database.YuanyuAccount
 		if a.db.Where("user_id = ? AND yuanyu_id = ?", user.ID, profile.Data.ID).First(&linked).Error != nil {
 			return false
 		}

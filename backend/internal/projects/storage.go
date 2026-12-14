@@ -1,4 +1,4 @@
-package main
+package projects
 
 import (
 	"archive/zip"
@@ -18,6 +18,8 @@ import (
 	"github.com/shirou/gopsutil/v4/disk"
 	"gorm.io/gorm"
 	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
 type archiveManifest struct {
@@ -31,7 +33,7 @@ type archiveManifest struct {
 	} `json:"files"`
 }
 
-func (a *App) inspectArchive(filename string, stored int64) (int64, error) {
+func (a *Service) inspectArchive(filename string, stored int64) (int64, error) {
 	z, e := zip.OpenReader(filename)
 	if e != nil {
 		return 0, e
@@ -117,21 +119,21 @@ func (a *App) inspectArchive(filename string, stored int64) (int64, error) {
 	}
 	return max(total, stored), nil
 }
-func (a *App) projects(c *gin.Context) {
-	u := currentUser(c)
-	projects := []Project{}
+func (a *Service) List(c *gin.Context) {
+	u := httpx.User(c)
+	projects := []database.Project{}
 	if a.db.Where("user_id = ?", u.ID).Order("updated_at DESC").Find(&projects).Error != nil {
-		fail(c, 503, "Storage unavailable")
+		httpx.Fail(c, 503, "Storage unavailable")
 		return
 	}
-	response(c, 200, gin.H{"projects": projects, "usedBytes": u.UsedBytes, "limits": a.limits()})
+	httpx.JSON(c, 200, gin.H{"projects": projects, "usedBytes": u.UsedBytes, "limits": Limits(a.cfg)})
 }
-func (a *App) upload(c *gin.Context) {
+func (a *Service) Upload(c *gin.Context) {
 	select {
 	case a.uploadSlots <- struct{}{}:
 		defer func() { <-a.uploadSlots }()
 	default:
-		fail(c, 429, "Upload capacity reached; try again later")
+		httpx.Fail(c, 429, "Upload capacity reached; try again later")
 		return
 	}
 	controller := http.NewResponseController(c.Writer)
@@ -139,24 +141,24 @@ func (a *App) upload(c *gin.Context) {
 	defer controller.SetReadDeadline(time.Time{})
 	usage, err := disk.Usage(a.cfg.DataDir)
 	if err != nil || usage.Free < uint64(a.cfg.MinFree+a.cfg.UserBytes) {
-		fail(c, 413, "Storage limit reached")
+		httpx.Fail(c, 413, "Storage limit reached")
 		return
 	}
 	id := c.Param("id")
 	if len(id) < 1 || len(id) > 80 || strings.ContainsAny(id, "/\\\x00") {
-		fail(c, 400, "Invalid project id")
+		httpx.Fail(c, 400, "Invalid project id")
 		return
 	}
-	u := currentUser(c)
+	u := httpx.User(c)
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, a.cfg.UserBytes+(1<<20))
 	reader, e := c.Request.MultipartReader()
 	if e != nil {
-		fail(c, 400, "Multipart archive required")
+		httpx.Fail(c, 400, "Multipart archive required")
 		return
 	}
 	stage, e := os.CreateTemp(filepath.Join(a.cfg.DataDir, "staging"), "upload-*")
 	if e != nil {
-		fail(c, 503, "Storage unavailable")
+		httpx.Fail(c, 503, "Storage unavailable")
 		return
 	}
 	defer os.Remove(stage.Name())
@@ -171,51 +173,51 @@ func (a *App) upload(c *gin.Context) {
 			break
 		}
 		if e != nil {
-			fail(c, 400, "Invalid upload")
+			httpx.Fail(c, 400, "Invalid upload")
 			return
 		}
 		switch part.FormName() {
 		case "name":
 			b, e := io.ReadAll(io.LimitReader(part, 801))
 			if e != nil || len(b) > 800 {
-				fail(c, 400, "Invalid name")
+				httpx.Fail(c, 400, "Invalid name")
 				return
 			}
 			name = strings.TrimSpace(string(b))
 		case "revision":
 			b, e := io.ReadAll(io.LimitReader(part, 30))
 			if e != nil {
-				fail(c, 400, "Invalid revision")
+				httpx.Fail(c, 400, "Invalid revision")
 				return
 			}
 			revision, e = strconv.ParseInt(string(b), 10, 64)
 			if e != nil {
-				fail(c, 400, "Invalid revision")
+				httpx.Fail(c, 400, "Invalid revision")
 				return
 			}
 		case "archive":
 			if hasArchive {
-				fail(c, 400, "Only one archive allowed")
+				httpx.Fail(c, 400, "Only one archive allowed")
 				return
 			}
 			hasArchive = true
 			stored, e = io.Copy(stage, io.LimitReader(part, a.cfg.UserBytes+1))
 			if e != nil || stored > a.cfg.UserBytes {
-				fail(c, 413, "Storage limit reached")
+				httpx.Fail(c, 413, "Storage limit reached")
 				return
 			}
 		default:
-			fail(c, 400, "Unexpected upload field")
+			httpx.Fail(c, 400, "Unexpected upload field")
 			return
 		}
 		part.Close()
 	}
 	if !hasArchive || name == "" || utf8.RuneCountInString(name) > 200 || revision < 0 {
-		fail(c, 400, "Archive, name and revision required")
+		httpx.Fail(c, 400, "Archive, name and revision required")
 		return
 	}
 	if e = stage.Close(); e != nil {
-		fail(c, 503, "Storage unavailable")
+		httpx.Fail(c, 503, "Storage unavailable")
 		return
 	}
 	charged, e := a.inspectArchive(stage.Name(), stored)
@@ -223,24 +225,24 @@ func (a *App) upload(c *gin.Context) {
 		if errors.Is(e, errQuota) {
 			projectError(c, e)
 		} else {
-			fail(c, 400, "Invalid project archive")
+			httpx.Fail(c, 400, "Invalid project archive")
 		}
 		return
 	}
-	var saved Project
+	var saved database.Project
 	oldFile := ""
-	newFile := digest(randomToken()) + ".zip"
+	newFile := common.Digest(common.RandomToken()) + ".zip"
 	published := false
 	e = a.db.Transaction(func(tx *gorm.DB) error {
-		var quota StorageQuota
-		if e := lockForUpdate(tx).First(&quota, 1).Error; e != nil {
+		var quota database.StorageQuota
+		if e := database.LockForUpdate(tx).First(&quota, 1).Error; e != nil {
 			return e
 		}
-		var owner User
-		if e := lockForUpdate(tx).First(&owner, u.ID).Error; e != nil {
+		var owner database.User
+		if e := database.LockForUpdate(tx).First(&owner, u.ID).Error; e != nil {
 			return e
 		}
-		var existing Project
+		var existing database.Project
 		find := tx.Where("id = ?", id).First(&existing).Error
 		if find != nil && !errors.Is(find, gorm.ErrRecordNotFound) {
 			return find
@@ -252,7 +254,7 @@ func (a *App) upload(c *gin.Context) {
 			return errConflict
 		}
 		var count int64
-		if e := tx.Model(&Project{}).Where("user_id = ?", u.ID).Count(&count).Error; e != nil {
+		if e := tx.Model(&database.Project{}).Where("user_id = ?", u.ID).Count(&count).Error; e != nil {
 			return e
 		}
 		if find != nil && count >= int64(a.cfg.Projects) {
@@ -274,7 +276,7 @@ func (a *App) upload(c *gin.Context) {
 			return e
 		}
 		published = true
-		saved = Project{ID: id, UserID: u.ID, Name: name, Revision: existing.Revision + 1, Size: charged, Filename: newFile}
+		saved = database.Project{ID: id, UserID: u.ID, Name: name, Revision: existing.Revision + 1, Size: charged, Filename: newFile}
 		oldFile = existing.Filename
 		if find != nil {
 			if e = tx.Create(&saved).Error; e != nil {
@@ -301,36 +303,36 @@ func (a *App) upload(c *gin.Context) {
 	if oldFile != "" {
 		_ = os.Remove(filepath.Join(a.cfg.DataDir, "archives", oldFile))
 	}
-	response(c, 200, saved)
+	httpx.JSON(c, 200, saved)
 }
-func (a *App) download(c *gin.Context) {
-	var p Project
-	if a.db.Where("id = ? AND user_id = ?", c.Param("id"), currentUser(c).ID).First(&p).Error != nil {
-		fail(c, 404, "Project not found")
+func (a *Service) Download(c *gin.Context) {
+	var p database.Project
+	if a.db.Where("id = ? AND user_id = ?", c.Param("id"), httpx.User(c).ID).First(&p).Error != nil {
+		httpx.Fail(c, 404, "Project not found")
 		return
 	}
 	c.Header("Content-Disposition", "attachment; filename=project.zip")
 	c.Header("ETag", strconv.FormatInt(p.Revision, 10))
 	c.File(filepath.Join(a.cfg.DataDir, "archives", p.Filename))
 }
-func (a *App) remove(c *gin.Context) {
+func (a *Service) Remove(c *gin.Context) {
 	rev, e := strconv.ParseInt(strings.Trim(c.GetHeader("If-Match"), "\""), 10, 64)
 	if e != nil || rev < 1 {
-		fail(c, 400, "If-Match revision required")
+		httpx.Fail(c, 400, "If-Match revision required")
 		return
 	}
-	u := currentUser(c)
+	u := httpx.User(c)
 	filename := ""
 	e = a.db.Transaction(func(tx *gorm.DB) error {
-		var q StorageQuota
-		if e := lockForUpdate(tx).First(&q, 1).Error; e != nil {
+		var q database.StorageQuota
+		if e := database.LockForUpdate(tx).First(&q, 1).Error; e != nil {
 			return e
 		}
-		var owner User
-		if e := lockForUpdate(tx).First(&owner, u.ID).Error; e != nil {
+		var owner database.User
+		if e := database.LockForUpdate(tx).First(&owner, u.ID).Error; e != nil {
 			return e
 		}
-		var p Project
+		var p database.Project
 		if e := tx.Where("id = ? AND user_id = ?", c.Param("id"), u.ID).First(&p).Error; e != nil {
 			if errors.Is(e, gorm.ErrRecordNotFound) {
 				return errMissing
@@ -357,8 +359,65 @@ func (a *App) remove(c *gin.Context) {
 		return
 	}
 	if e = os.Remove(filepath.Join(a.cfg.DataDir, "archives", filename)); e != nil && !errors.Is(e, os.ErrNotExist) {
-		fail(c, 503, "Project removed; file cleanup pending restart")
+		httpx.Fail(c, 503, "Project removed; file cleanup pending restart")
 		return
 	}
-	response(c, 200, gin.H{"message": "Project deleted"})
+	httpx.JSON(c, 200, gin.H{"message": "Project deleted"})
+}
+
+func (a *Service) RecoverFiles() error {
+	staging, e := os.ReadDir(filepath.Join(a.cfg.DataDir, "staging"))
+	if e != nil {
+		return e
+	}
+	for _, entry := range staging {
+		if !entry.IsDir() {
+			if e = os.Remove(filepath.Join(a.cfg.DataDir, "staging", entry.Name())); e != nil {
+				return e
+			}
+		}
+	}
+	return a.db.Transaction(func(tx *gorm.DB) error {
+		var q database.StorageQuota
+		if e := database.LockForUpdate(tx).First(&q, 1).Error; e != nil {
+			return e
+		}
+		var ps []database.Project
+		if e := tx.Find(&ps).Error; e != nil {
+			return e
+		}
+		keep := map[string]bool{}
+		for _, p := range ps {
+			keep[p.Filename] = true
+		}
+		entries, e := os.ReadDir(filepath.Join(a.cfg.DataDir, "archives"))
+		if e != nil {
+			return e
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() && !keep[entry.Name()] {
+				if e = os.Remove(filepath.Join(a.cfg.DataDir, "archives", entry.Name())); e != nil {
+					return e
+				}
+			}
+		}
+		return nil
+	})
+}
+
+var errQuota = errors.New("Storage limit reached")
+var errConflict = errors.New("Project changed; reload cloud copy")
+var errMissing = errors.New("Project not found")
+
+func projectError(c *gin.Context, e error) {
+	switch {
+	case errors.Is(e, errQuota):
+		httpx.Fail(c, 413, e.Error())
+	case errors.Is(e, errConflict):
+		httpx.Fail(c, 409, e.Error())
+	case errors.Is(e, errMissing):
+		httpx.Fail(c, 404, e.Error())
+	default:
+		httpx.Fail(c, 500, "Storage unavailable")
+	}
 }

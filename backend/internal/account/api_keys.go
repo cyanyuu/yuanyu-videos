@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"crypto/aes"
@@ -12,9 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
-func (a *App) encryptAPIKeys(userID uint, channels []any) (string, error) {
+func (a *Service) encryptAPIKeys(userID uint, channels []any) (string, error) {
 	if len(a.cfg.APIKeyEncryptionKey) != 32 {
 		return "", errors.New("server key encryption is not configured")
 	}
@@ -39,7 +41,7 @@ func (a *App) encryptAPIKeys(userID uint, channels []any) (string, error) {
 	return "v1:" + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func (a *App) decryptAPIKeys(userID uint, encoded string) ([]byte, error) {
+func (a *Service) DecryptAPIKeys(userID uint, encoded string) ([]byte, error) {
 	if len(a.cfg.APIKeyEncryptionKey) != 32 {
 		return nil, errors.New("server key encryption is not configured")
 	}
@@ -66,48 +68,48 @@ func (a *App) decryptAPIKeys(userID uint, encoded string) ([]byte, error) {
 	return gcm.Open(nil, nonce, ciphertext, aad)
 }
 
-func (a *App) getAPIKeys(c *gin.Context) {
-	user := currentUser(c)
-	var stored EncryptedAPIKeys
+func (a *Service) GetAPIKeys(c *gin.Context) {
+	user := httpx.User(c)
+	var stored database.EncryptedAPIKeys
 	err := a.db.First(&stored, "user_id = ?", user.ID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response(c, 200, gin.H{"channels": nil})
+		httpx.JSON(c, 200, gin.H{"channels": nil})
 		return
 	}
 	if err != nil {
-		fail(c, 503, "API key storage unavailable")
+		httpx.Fail(c, 503, "API key storage unavailable")
 		return
 	}
-	plaintext, err := a.decryptAPIKeys(user.ID, stored.Ciphertext)
+	plaintext, err := a.DecryptAPIKeys(user.ID, stored.Ciphertext)
 	if err != nil {
-		fail(c, 503, "API key storage could not be decrypted")
+		httpx.Fail(c, 503, "API key storage could not be decrypted")
 		return
 	}
 	var channels []any
 	if common.Unmarshal(plaintext, &channels) != nil {
-		fail(c, 503, "API key storage is invalid")
+		httpx.Fail(c, 503, "API key storage is invalid")
 		return
 	}
-	response(c, 200, gin.H{"channels": channels})
+	httpx.JSON(c, 200, gin.H{"channels": channels})
 }
 
-func (a *App) saveAPIKeys(c *gin.Context) {
+func (a *Service) SaveAPIKeys(c *gin.Context) {
 	var input struct {
 		Channels []any `json:"channels"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	user := currentUser(c)
+	user := httpx.User(c)
 	ciphertext, err := a.encryptAPIKeys(user.ID, input.Channels)
 	if err != nil {
-		fail(c, 503, "API key encryption is unavailable")
+		httpx.Fail(c, 503, "API key encryption is unavailable")
 		return
 	}
-	record := EncryptedAPIKeys{UserID: user.ID, Ciphertext: ciphertext}
+	record := database.EncryptedAPIKeys{UserID: user.ID, Ciphertext: ciphertext}
 	if err := a.db.Save(&record).Error; err != nil {
-		fail(c, 503, "API key storage unavailable")
+		httpx.Fail(c, 503, "API key storage unavailable")
 		return
 	}
-	response(c, 200, gin.H{"message": "API keys saved"})
+	httpx.JSON(c, 200, gin.H{"message": "API keys saved"})
 }

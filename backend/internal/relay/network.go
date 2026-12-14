@@ -1,4 +1,4 @@
-package main
+package relay
 
 import (
 	"io"
@@ -6,19 +6,20 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
 const seedanceVideoHost = "ark-acg-cn-beijing.tos-cn-beijing.volces.com"
 
-func (a *App) proxySeedanceVideo(c *gin.Context) {
+func (a *Service) ProxySeedanceVideo(c *gin.Context) {
 	target, err := url.Parse(c.Query("url"))
 	if err != nil || target.Scheme != "https" || target.Hostname() != seedanceVideoHost || target.User != nil {
-		fail(c, http.StatusBadRequest, "Unsupported video URL")
+		httpx.Fail(c, http.StatusBadRequest, "Unsupported video URL")
 		return
 	}
 	request, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, target.String(), nil)
 	if err != nil {
-		fail(c, http.StatusBadRequest, "Invalid video URL")
+		httpx.Fail(c, http.StatusBadRequest, "Invalid video URL")
 		return
 	}
 	for _, name := range []string{"Accept", "Range", "If-None-Match", "If-Modified-Since"} {
@@ -26,9 +27,9 @@ func (a *App) proxySeedanceVideo(c *gin.Context) {
 			request.Header.Set(name, value)
 		}
 	}
-	response, err := a.relay.Do(request)
+	response, err := a.client.Do(request)
 	if err != nil {
-		fail(c, http.StatusBadGateway, "Video request failed")
+		httpx.Fail(c, http.StatusBadGateway, "Video request failed")
 		return
 	}
 	defer response.Body.Close()

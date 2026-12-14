@@ -1,4 +1,4 @@
-package main
+package media
 
 import (
 	"context"
@@ -25,7 +25,10 @@ import (
 	"github.com/minio/minio-go/v7"
 	minioCredentials "github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/shirou/gopsutil/v4/disk"
+	"yuanyu-studio/backend/internal/account"
 	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
 // Settings and task receipts are private workspace files, separate from project archives.
@@ -72,46 +75,11 @@ var temporaryBatchID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-
 var temporaryToken = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var temporaryFileID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func (a *App) temporaryRoot() string { return filepath.Join(a.cfg.DataDir, "temporary-media") }
+func (a *Service) temporaryRoot() string { return filepath.Join(a.cfg.DataDir, "temporary-media") }
 
-func readPrivateJSON(path string, value any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return common.Unmarshal(data, value)
-}
-
-func writePrivateJSON(path string, value any) error {
-	data, err := common.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	stage, err := os.CreateTemp(filepath.Dir(path), ".pending-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(stage.Name())
-	if _, err = stage.Write(data); err != nil {
-		stage.Close()
-		return err
-	}
-	if err = stage.Sync(); err != nil {
-		stage.Close()
-		return err
-	}
-	if err = stage.Close(); err != nil {
-		return err
-	}
-	return os.Rename(stage.Name(), path)
-}
-
-func (a *App) temporarySettings() (temporaryMediaSettings, error) {
+func (a *Service) temporarySettings() (temporaryMediaSettings, error) {
 	var settings temporaryMediaSettings
-	err := readPrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-settings.json"), &settings)
+	err := common.ReadPrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-settings.json"), &settings)
 	if errors.Is(err, os.ErrNotExist) {
 		settings.StorageMode = "local"
 		return settings, nil
@@ -122,7 +90,7 @@ func (a *App) temporarySettings() (temporaryMediaSettings, error) {
 	return settings, err
 }
 
-func (a *App) temporaryStorageCipher() (cipher.AEAD, error) {
+func (a *Service) temporaryStorageCipher() (cipher.AEAD, error) {
 	if len(a.cfg.APIKeyEncryptionKey) != 32 {
 		return nil, errors.New("server key encryption is not configured")
 	}
@@ -133,9 +101,9 @@ func (a *App) temporaryStorageCipher() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func (a *App) temporaryStorageSecrets() (string, string, error) {
+func (a *Service) temporaryStorageSecrets() (string, string, error) {
 	var encrypted string
-	err := readPrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-secrets.json"), &encrypted)
+	err := common.ReadPrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-secrets.json"), &encrypted)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", nil
 	}
@@ -162,7 +130,7 @@ func (a *App) temporaryStorageSecrets() (string, string, error) {
 	return secrets.AccessKeyID, secrets.SecretAccessKey, err
 }
 
-func (a *App) temporaryStorageClient(settings temporaryMediaSettings) (*minio.Client, error) {
+func (a *Service) temporaryStorageClient(settings temporaryMediaSettings) (*minio.Client, error) {
 	accessKeyID, secretAccessKey, err := a.temporaryStorageSecrets()
 	if err != nil || accessKeyID == "" || secretAccessKey == "" {
 		return nil, errors.New("temporary object storage credentials are unavailable")
@@ -196,40 +164,40 @@ func temporaryStorageView(settings temporaryMediaSettings, configured bool) gin.
 	}
 }
 
-func (a *App) getTemporarySettings(c *gin.Context) {
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+func (a *Service) GetSettings(c *gin.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	settings, err := a.temporarySettings()
 	if err != nil {
-		fail(c, 503, "Temporary media settings unavailable")
+		httpx.Fail(c, 503, "Temporary media settings unavailable")
 		return
 	}
 	accessKeyID, secretAccessKey, err := a.temporaryStorageSecrets()
 	if err != nil {
-		fail(c, 503, "Temporary media settings unavailable")
+		httpx.Fail(c, 503, "Temporary media settings unavailable")
 		return
 	}
-	response(c, 200, temporaryStorageView(settings, accessKeyID != "" && secretAccessKey != ""))
+	httpx.JSON(c, 200, temporaryStorageView(settings, accessKeyID != "" && secretAccessKey != ""))
 }
 
-func (a *App) saveTemporarySettings(c *gin.Context) {
+func (a *Service) SaveSettings(c *gin.Context) {
 	var input struct {
 		temporaryMediaSettings
 		CurrentPassword string `json:"currentPassword"`
 		AccessKeyID     string `json:"accessKeyId"`
 		SecretAccessKey string `json:"secretAccessKey"`
 	}
-	if !body(c, &input) {
+	if !httpx.DecodeJSON(c, &input) {
 		return
 	}
-	u := currentUser(c)
-	if a.authLimited(c, "admin:"+strconv.FormatUint(uint64(u.ID), 10)) {
-		fail(c, 429, "Too many attempts; try again later")
+	u := httpx.User(c)
+	if a.accounts.AuthLimited(c, "admin:"+strconv.FormatUint(uint64(u.ID), 10)) {
+		httpx.Fail(c, 429, "Too many attempts; try again later")
 		return
 	}
-	if !passwordMatch(u.Password, input.CurrentPassword) {
-		a.audit("temporary_media_settings_reauthentication_failed", u.ID, c)
-		fail(c, 403, "Current administrator password is incorrect")
+	if !account.PasswordMatches(u.Password, input.CurrentPassword) {
+		account.Audit("temporary_media_settings_reauthentication_failed", u.ID, c)
+		httpx.Fail(c, 403, "Current administrator password is incorrect")
 		return
 	}
 	settings := input.temporaryMediaSettings
@@ -246,42 +214,42 @@ func (a *App) saveTemporarySettings(c *gin.Context) {
 	settings.ObjectPrefix = strings.Trim(strings.TrimSpace(settings.ObjectPrefix), "/")
 	if settings.Enabled {
 		if settings.StorageMode != "local" && settings.StorageMode != "s3" && settings.StorageMode != "remote" {
-			fail(c, 400, "Invalid temporary storage mode")
+			httpx.Fail(c, 400, "Invalid temporary storage mode")
 			return
 		}
 		if settings.StorageMode == "local" {
 			public, err := url.Parse(settings.PublicURL)
 			if err != nil || public.Scheme != "https" || public.Host == "" || public.User != nil || public.RawQuery != "" || public.Fragment != "" || (public.Path != "" && public.Path != "/") {
-				fail(c, 400, "A public HTTPS origin is required")
+				httpx.Fail(c, 400, "A public HTTPS origin is required")
 				return
 			}
 			host := public.Hostname()
 			ip := net.ParseIP(host)
 			if host == "localhost" || !strings.Contains(host, ".") || (ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast())) {
-				fail(c, 400, "A public HTTPS origin is required")
+				httpx.Fail(c, 400, "A public HTTPS origin is required")
 				return
 			}
 		} else if settings.StorageMode == "remote" {
 			remote, remoteErr := url.Parse(settings.RemoteAPIURL)
 			if remoteErr != nil || remote == nil || remote.Scheme != "https" || remote.Host == "" || remote.User != nil || remote.RawQuery != "" || remote.Fragment != "" || a.cfg.TemporaryMediaServiceKey == "" {
-				fail(c, 400, "Invalid remote temporary media settings")
+				httpx.Fail(c, 400, "Invalid remote temporary media settings")
 				return
 			}
 		} else {
 			endpoint, endpointErr := url.Parse(settings.Endpoint)
 			public, publicErr := url.Parse(settings.PublicBaseURL)
 			if endpointErr != nil || endpoint == nil || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") || publicErr != nil || public == nil || public.Scheme != "https" || public.Host == "" || public.User != nil || public.RawQuery != "" || public.Fragment != "" || settings.Region == "" || settings.Bucket == "" || strings.ContainsAny(settings.Bucket, "/\\?#") || strings.ContainsAny(settings.ObjectPrefix, "\\?#") {
-				fail(c, 400, "Invalid temporary object storage settings")
+				httpx.Fail(c, 400, "Invalid temporary object storage settings")
 				return
 			}
 		}
 		// Bound arithmetic using the existing server capacity and Go duration range.
 		if settings.LifetimeHours < 1 || settings.LifetimeHours > int64((1<<63-1)/time.Hour) || settings.CleanupMinutes < 1 || settings.CleanupMinutes > settings.LifetimeHours*60 || settings.CapacityMB < 1 || settings.CapacityMB > a.cfg.TotalBytes>>20 || settings.UserCapacityMB < 1 || settings.UserCapacityMB > settings.CapacityMB {
-			fail(c, 400, "Invalid temporary media limits")
+			httpx.Fail(c, 400, "Invalid temporary media limits")
 			return
 		}
 	}
-	a.temporaryMu.Lock()
+	a.mu.Lock()
 	accessKeyID, secretAccessKey, err := a.temporaryStorageSecrets()
 	if err == nil && input.AccessKeyID != "" && input.SecretAccessKey != "" {
 		accessKeyID, secretAccessKey = strings.TrimSpace(input.AccessKeyID), input.SecretAccessKey
@@ -303,29 +271,29 @@ func (a *App) saveTemporarySettings(c *gin.Context) {
 					_, err = rand.Read(nonce)
 					if err == nil {
 						sealed := gcm.Seal(nonce, nonce, data, []byte("yuanyu-studio:temporary-media:v1"))
-						err = writePrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-secrets.json"), base64.RawStdEncoding.EncodeToString(sealed))
+						err = common.WritePrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-secrets.json"), base64.RawStdEncoding.EncodeToString(sealed))
 					}
 				}
 			}
 		}
 	}
 	if err == nil {
-		err = writePrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-settings.json"), settings)
+		err = common.WritePrivateJSON(filepath.Join(a.cfg.DataDir, "temporary-media-settings.json"), settings)
 	}
-	a.temporaryMu.Unlock()
+	a.mu.Unlock()
 	if err != nil {
-		fail(c, 503, "Temporary media settings unavailable")
+		httpx.Fail(c, 503, "Temporary media settings unavailable")
 		return
 	}
 	select {
-	case a.temporaryWake <- struct{}{}:
+	case a.wake <- struct{}{}:
 	default:
 	}
-	a.audit("temporary_media_settings_updated", u.ID, c)
-	response(c, 200, temporaryStorageView(settings, accessKeyID != "" && secretAccessKey != ""))
+	account.Audit("temporary_media_settings_updated", u.ID, c)
+	httpx.JSON(c, 200, temporaryStorageView(settings, accessKeyID != "" && secretAccessKey != ""))
 }
 
-func (a *App) temporaryBatches() (map[string]temporaryBatch, error) {
+func (a *Service) temporaryBatches() (map[string]temporaryBatch, error) {
 	entries, err := os.ReadDir(a.temporaryRoot())
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]temporaryBatch{}, nil
@@ -340,7 +308,7 @@ func (a *App) temporaryBatches() (map[string]temporaryBatch, error) {
 			continue
 		}
 		var batch temporaryBatch
-		if err = readPrivateJSON(filepath.Join(a.temporaryRoot(), entry.Name()), &batch); err != nil {
+		if err = common.ReadPrivateJSON(filepath.Join(a.temporaryRoot(), entry.Name()), &batch); err != nil {
 			return nil, err
 		}
 		batches[id] = batch
@@ -348,7 +316,7 @@ func (a *App) temporaryBatches() (map[string]temporaryBatch, error) {
 	return batches, nil
 }
 
-func (a *App) deleteTemporaryBatch(id string, batch temporaryBatch) error {
+func (a *Service) deleteTemporaryBatch(id string, batch temporaryBatch) error {
 	settings, settingsErr := a.temporarySettings()
 	var client *minio.Client
 	for _, asset := range batch.Assets {
@@ -368,7 +336,7 @@ func (a *App) deleteTemporaryBatch(id string, batch temporaryBatch) error {
 				return err
 			}
 			request.Header.Set("X-Temporary-Media-Service-Key", a.cfg.TemporaryMediaServiceKey)
-			response, err := a.relay.Do(request)
+			response, err := a.client.Do(request)
 			if err != nil || response.StatusCode >= 300 {
 				if response != nil {
 					response.Body.Close()
@@ -398,7 +366,7 @@ func (a *App) deleteTemporaryBatch(id string, batch temporaryBatch) error {
 			}
 			continue
 		}
-		// File names originate exclusively from digest(randomToken()).
+		// File names originate exclusively from common.Digest(common.RandomToken()).
 		if !temporaryFileID.MatchString(asset.File) {
 			return errors.New("invalid temporary file")
 		}
@@ -413,35 +381,35 @@ func (a *App) deleteTemporaryBatch(id string, batch temporaryBatch) error {
 	return err
 }
 
-func (a *App) uploadTemporaryMedia(c *gin.Context) {
-	if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(currentUser(c).ID), 10) {
-		fail(c, 409, "Account changed; reload this page")
+func (a *Service) Upload(c *gin.Context) {
+	if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(httpx.User(c).ID), 10) {
+		httpx.Fail(c, 409, "Account changed; reload this page")
 		return
 	}
 	id := c.Param("batch")
 	if !temporaryBatchID.MatchString(id) {
-		fail(c, 400, "Invalid reference batch")
+		httpx.Fail(c, 400, "Invalid reference batch")
 		return
 	}
 	select {
 	case a.uploadSlots <- struct{}{}:
 		defer func() { <-a.uploadSlots }()
 	default:
-		fail(c, 429, "Upload capacity reached; try again later")
+		httpx.Fail(c, 429, "Upload capacity reached; try again later")
 		return
 	}
 	// Serialize quota reservations with publishing; no unaccounted concurrent uploads.
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	settings, err := a.temporarySettings()
 	if err != nil || !settings.Enabled {
-		fail(c, 503, "Temporary media hosting is not configured; use your own object storage")
+		httpx.Fail(c, 503, "Temporary media hosting is not configured; use your own object storage")
 		return
 	}
 	if settings.StorageMode == "remote" {
 		stage, stageErr := os.CreateTemp(a.cfg.DataDir, ".temporary-upload-*")
 		if stageErr != nil {
-			fail(c, 503, "Temporary media storage unavailable")
+			httpx.Fail(c, 503, "Temporary media storage unavailable")
 			return
 		}
 		stageName := stage.Name()
@@ -449,39 +417,39 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		size, copyErr := io.Copy(stage, io.LimitReader(c.Request.Body, a.cfg.VideoBytes+1))
 		if copyErr != nil || size > a.cfg.VideoBytes {
 			stage.Close()
-			fail(c, 413, "Reference upload failed or is too large")
+			httpx.Fail(c, 413, "Reference upload failed or is too large")
 			return
 		}
 		if err = stage.Close(); err != nil {
-			fail(c, 503, "Temporary media storage unavailable")
+			httpx.Fail(c, 503, "Temporary media storage unavailable")
 			return
 		}
 		body, openErr := os.Open(stageName)
 		if openErr != nil {
-			fail(c, 503, "Temporary media storage unavailable")
+			httpx.Fail(c, 503, "Temporary media storage unavailable")
 			return
 		}
 		defer body.Close()
 		request, requestErr := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, settings.RemoteAPIURL+"/api/temporary-media/service/"+c.Param("batch"), body)
 		if requestErr != nil {
-			fail(c, 503, "Remote temporary media unavailable")
+			httpx.Fail(c, 503, "Remote temporary media unavailable")
 			return
 		}
 		request.ContentLength = size
 		request.Header.Set("Content-Type", c.GetHeader("Content-Type"))
 		request.Header.Set("X-Temporary-Media-Service-Key", a.cfg.TemporaryMediaServiceKey)
-		response, requestErr := a.relay.Do(request)
+		response, requestErr := a.client.Do(request)
 		if requestErr != nil {
 			remote, _ := url.Parse(settings.RemoteAPIURL)
 			slog.Warn("remote temporary media request failed", "host", remote.Hostname(), "error", requestErr)
-			fail(c, 503, "Remote temporary media unavailable")
+			httpx.Fail(c, 503, "Remote temporary media unavailable")
 			return
 		}
 		defer response.Body.Close()
 		data, readErr := io.ReadAll(response.Body)
 		if readErr != nil || response.StatusCode >= 300 {
 			slog.Warn("remote temporary media upload rejected", "status", response.StatusCode)
-			fail(c, 503, "Remote temporary media upload failed")
+			httpx.Fail(c, 503, "Remote temporary media upload failed")
 			return
 		}
 		var remote struct {
@@ -489,32 +457,32 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 			ExpiresAt time.Time `json:"expiresAt"`
 		}
 		if common.Unmarshal(data, &remote) != nil || remote.URL == "" {
-			fail(c, 503, "Remote temporary media upload failed")
+			httpx.Fail(c, 503, "Remote temporary media upload failed")
 			return
 		}
-		u := currentUser(c)
-		batch := temporaryBatch{UserID: u.ID, ExpiresAt: remote.ExpiresAt, Assets: []temporaryAsset{{File: digest(remote.URL), RemoteURL: remote.URL}}}
+		u := httpx.User(c)
+		batch := temporaryBatch{UserID: u.ID, ExpiresAt: remote.ExpiresAt, Assets: []temporaryAsset{{File: common.Digest(remote.URL), RemoteURL: remote.URL}}}
 		err = os.MkdirAll(a.temporaryRoot(), 0700)
 		if err == nil {
-			err = writePrivateJSON(filepath.Join(a.temporaryRoot(), c.Param("batch")+".json"), batch)
+			err = common.WritePrivateJSON(filepath.Join(a.temporaryRoot(), c.Param("batch")+".json"), batch)
 		}
 		if err != nil {
-			fail(c, 503, "Temporary media storage unavailable")
+			httpx.Fail(c, 503, "Temporary media storage unavailable")
 			return
 		}
 		responseData, _ := common.Marshal(gin.H{"url": remote.URL, "expiresAt": remote.ExpiresAt})
 		c.Data(http.StatusCreated, "application/json", responseData)
 		return
 	}
-	u := currentUser(c)
+	u := httpx.User(c)
 	batches, err := a.temporaryBatches()
 	if err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	batch, exists := batches[id]
 	if exists && (batch.UserID != u.ID || batch.Submitting || batch.TaskID != "" || !time.Now().Before(batch.ExpiresAt)) {
-		fail(c, 409, "Reference batch unavailable")
+		httpx.Fail(c, 409, "Reference batch unavailable")
 		return
 	}
 	if !exists {
@@ -532,21 +500,21 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 	remaining := min((settings.CapacityMB<<20)-total, (settings.UserCapacityMB<<20)-used)
 	usage, err := disk.Usage(a.cfg.DataDir)
 	if err != nil || usage.Free <= uint64(a.cfg.MinFree) {
-		fail(c, 507, "Temporary media capacity reached")
+		httpx.Fail(c, 507, "Temporary media capacity reached")
 		return
 	}
 	remaining = min(remaining, int64(usage.Free)-a.cfg.MinFree)
 	if remaining <= 0 {
-		fail(c, 507, "Temporary media capacity reached")
+		httpx.Fail(c, 507, "Temporary media capacity reached")
 		return
 	}
 	if err = os.MkdirAll(a.temporaryRoot(), 0700); err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	stage, err := os.CreateTemp(a.temporaryRoot(), ".upload-*")
 	if err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	defer os.Remove(stage.Name())
@@ -556,12 +524,12 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 	head := make([]byte, 512)
 	n, err := io.ReadFull(c.Request.Body, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		fail(c, 413, "Reference upload failed or is too large")
+		httpx.Fail(c, 413, "Reference upload failed or is too large")
 		return
 	}
 	kind := http.DetectContentType(head[:n])
 	if !strings.HasPrefix(kind, "image/") && !strings.HasPrefix(kind, "video/") && !strings.HasPrefix(kind, "audio/") {
-		fail(c, 415, "Unsupported reference media type")
+		httpx.Fail(c, 415, "Unsupported reference media type")
 		return
 	}
 	limit := min(a.cfg.VideoBytes, remaining)
@@ -569,33 +537,33 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		limit = min(a.cfg.ImageBytes, remaining)
 	}
 	if _, err = stage.Write(head[:n]); err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	written, err := io.Copy(stage, io.LimitReader(c.Request.Body, max(0, limit-int64(n))+1))
 	size := int64(n) + written
 	if err != nil || size == 0 || size > limit {
-		fail(c, 413, "Reference upload failed or is too large")
+		httpx.Fail(c, 413, "Reference upload failed or is too large")
 		return
 	}
 	usage, err = disk.Usage(a.cfg.DataDir)
 	if err != nil || usage.Free < uint64(a.cfg.MinFree) {
-		fail(c, 507, "Temporary media capacity reached")
+		httpx.Fail(c, 507, "Temporary media capacity reached")
 		return
 	}
 	if err = stage.Close(); err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
-	token := randomToken()
-	file := digest(token)
+	token := common.RandomToken()
+	file := common.Digest(token)
 	asset := temporaryAsset{File: file, Type: kind, Bytes: size}
 	var client *minio.Client
 	if settings.StorageMode == "s3" {
 		var clientErr error
 		client, clientErr = a.temporaryStorageClient(settings)
 		if clientErr != nil {
-			fail(c, 503, "Temporary object storage unavailable")
+			httpx.Fail(c, 503, "Temporary object storage unavailable")
 			return
 		}
 		asset.ObjectKey = strings.Trim(settings.ObjectPrefix+"/"+file, "/")
@@ -605,15 +573,15 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		asset.ObjectRegion = settings.Region
 		asset.ObjectPathStyle = settings.ForcePathStyle
 		if _, err = client.FPutObject(c.Request.Context(), settings.Bucket, asset.ObjectKey, stage.Name(), minio.PutObjectOptions{ContentType: kind}); err != nil {
-			fail(c, 503, "Temporary object upload failed")
+			httpx.Fail(c, 503, "Temporary object upload failed")
 			return
 		}
 	} else if err = os.Rename(stage.Name(), filepath.Join(a.temporaryRoot(), file)); err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	batch.Assets = append(batch.Assets, asset)
-	if err = writePrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), batch); err != nil {
+	if err = common.WritePrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), batch); err != nil {
 		if asset.ObjectKey != "" {
 			if client != nil {
 				_ = client.RemoveObject(c.Request.Context(), asset.ObjectBucket, asset.ObjectKey, minio.RemoveObjectOptions{})
@@ -621,41 +589,41 @@ func (a *App) uploadTemporaryMedia(c *gin.Context) {
 		} else {
 			_ = os.Remove(filepath.Join(a.temporaryRoot(), file))
 		}
-		fail(c, 503, "Temporary media storage unavailable")
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return
 	}
 	publicURL := settings.PublicURL + "/api/temporary-media/" + id + "/" + token
 	if asset.ObjectKey != "" {
 		publicURL = strings.TrimRight(asset.ObjectURL, "/") + "/" + asset.ObjectKey
 	}
-	response(c, 201, gin.H{"url": publicURL, "expiresAt": batch.ExpiresAt})
+	httpx.JSON(c, 201, gin.H{"url": publicURL, "expiresAt": batch.ExpiresAt})
 }
 
-func (a *App) serveTemporaryMedia(c *gin.Context) {
+func (a *Service) Serve(c *gin.Context) {
 	id, token := c.Param("batch"), c.Param("token")
 	if !temporaryBatchID.MatchString(id) || !temporaryToken.MatchString(token) {
 		c.Status(404)
 		return
 	}
-	a.temporaryMu.Lock()
+	a.mu.Lock()
 	var batch temporaryBatch
-	err := readPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch)
+	err := common.ReadPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch)
 	if err != nil || !time.Now().Before(batch.ExpiresAt) {
-		a.temporaryMu.Unlock()
+		a.mu.Unlock()
 		c.Status(404)
 		return
 	}
 	for _, asset := range batch.Assets {
-		if asset.File != digest(token) {
+		if asset.File != common.Digest(token) {
 			continue
 		}
 		if asset.ObjectKey != "" {
-			a.temporaryMu.Unlock()
+			a.mu.Unlock()
 			c.Redirect(http.StatusTemporaryRedirect, strings.TrimRight(asset.ObjectURL, "/")+"/"+asset.ObjectKey)
 			return
 		}
 		file, openErr := os.Open(filepath.Join(a.temporaryRoot(), asset.File))
-		a.temporaryMu.Unlock()
+		a.mu.Unlock()
 		if openErr != nil {
 			c.Status(404)
 			return
@@ -670,21 +638,21 @@ func (a *App) serveTemporaryMedia(c *gin.Context) {
 		http.ServeContent(c.Writer, c.Request, "reference", time.Time{}, file)
 		return
 	}
-	a.temporaryMu.Unlock()
+	a.mu.Unlock()
 	c.Status(404)
 }
 
-func (a *App) serviceUploadTemporaryMedia(c *gin.Context) {
+func (a *Service) ServiceUpload(c *gin.Context) {
 	if a.cfg.TemporaryMediaServiceKey == "" {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.Set("user", User{ID: 0})
+	c.Set("user", database.User{ID: 0})
 	c.Request.Header.Set("X-Studio-User", "0")
-	a.uploadTemporaryMedia(c)
+	a.Upload(c)
 }
 
-func (a *App) serviceDeleteTemporaryMedia(c *gin.Context) {
+func (a *Service) ServiceDelete(c *gin.Context) {
 	if a.cfg.TemporaryMediaServiceKey == "" {
 		c.Status(http.StatusNotFound)
 		return
@@ -694,15 +662,15 @@ func (a *App) serviceDeleteTemporaryMedia(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var batch temporaryBatch
-	if err := readPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch); err != nil {
+	if err := common.ReadPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch); err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
 	for _, asset := range batch.Assets {
-		if asset.File == digest(token) {
+		if asset.File == common.Digest(token) {
 			if err := a.deleteTemporaryBatch(id, batch); err != nil {
 				c.Status(http.StatusServiceUnavailable)
 				return
@@ -714,16 +682,16 @@ func (a *App) serviceDeleteTemporaryMedia(c *gin.Context) {
 	c.Status(http.StatusNotFound)
 }
 
-func (a *App) temporaryTaskKey(userID uint, groupID string) (string, error) {
-	var owner User
+func (a *Service) temporaryTaskKey(userID uint, groupID string) (string, error) {
+	var owner database.User
 	if err := a.db.First(&owner, userID).Error; err != nil || owner.Disabled {
 		return "", errors.New("account unavailable")
 	}
-	var saved EncryptedAPIKeys
+	var saved database.EncryptedAPIKeys
 	if err := a.db.First(&saved, "user_id = ?", userID).Error; err != nil {
 		return "", err
 	}
-	data, err := a.decryptAPIKeys(userID, saved.Ciphertext)
+	data, err := a.accounts.DecryptAPIKeys(userID, saved.Ciphertext)
 	if err != nil {
 		return "", err
 	}
@@ -746,45 +714,45 @@ func (a *App) temporaryTaskKey(userID uint, groupID string) (string, error) {
 	return "", errors.New("model group unavailable")
 }
 
-func (a *App) prepareTemporarySubmission(c *gin.Context, key string) bool {
+func (a *Service) PrepareSubmission(c *gin.Context, key string) bool {
 	id := c.GetHeader("X-Studio-References")
 	if id == "" {
 		return true
 	}
 	if c.Request.Method != http.MethodPost || c.Param("path") != "/v1/videos" || !temporaryBatchID.MatchString(id) {
-		fail(c, 400, "Invalid reference batch")
+		httpx.Fail(c, 400, "Invalid reference batch")
 		return false
 	}
 	groupID := c.GetHeader("X-Studio-Group")
-	stored, err := a.temporaryTaskKey(currentUser(c).ID, groupID)
+	stored, err := a.temporaryTaskKey(httpx.User(c).ID, groupID)
 	if err != nil || subtle.ConstantTimeCompare([]byte(key), []byte(stored)) != 1 {
-		fail(c, 409, "Reference model group unavailable")
+		httpx.Fail(c, 409, "Reference model group unavailable")
 		return false
 	}
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var batch temporaryBatch
-	err = readPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch)
-	if err != nil || batch.UserID != currentUser(c).ID || batch.Submitting || batch.TaskID != "" || !time.Now().Before(batch.ExpiresAt) {
-		fail(c, 409, "Reference batch unavailable")
+	err = common.ReadPrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), &batch)
+	if err != nil || batch.UserID != httpx.User(c).ID || batch.Submitting || batch.TaskID != "" || !time.Now().Before(batch.ExpiresAt) {
+		httpx.Fail(c, 409, "Reference batch unavailable")
 		return false
 	}
 	batch.Submitting, batch.GroupID = true, groupID
-	if err = writePrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), batch); err != nil {
-		fail(c, 503, "Temporary media storage unavailable")
+	if err = common.WritePrivateJSON(filepath.Join(a.temporaryRoot(), id+".json"), batch); err != nil {
+		httpx.Fail(c, 503, "Temporary media storage unavailable")
 		return false
 	}
 	return true
 }
 
 // Persist the receipt before returning it to the browser; cleanup survives page closure.
-func (a *App) recordTemporaryTask(c *gin.Context, payload []byte) {
+func (a *Service) RecordTask(c *gin.Context, payload []byte) {
 	id := c.GetHeader("X-Studio-References")
 	if id == "" {
 		return
 	}
 	var result struct {
-		ID     string `json:"id"`
+		ID   string `json:"id"`
 		Data struct {
 			ID string `json:"id"`
 		} `json:"data"`
@@ -795,18 +763,18 @@ func (a *App) recordTemporaryTask(c *gin.Context, payload []byte) {
 	if result.ID == "" {
 		result.ID = result.Data.ID
 	}
-	if !videoPath.MatchString("/v1/videos/"+result.ID) || result.ID == "" || strings.Contains(result.ID, "/") {
+	if !videoTaskID.MatchString(result.ID) {
 		return
 	}
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var batch temporaryBatch
 	path := filepath.Join(a.temporaryRoot(), id+".json")
-	if readPrivateJSON(path, &batch) != nil || batch.UserID != currentUser(c).ID {
+	if common.ReadPrivateJSON(path, &batch) != nil || batch.UserID != httpx.User(c).ID {
 		return
 	}
 	batch.TaskID = result.ID
-	if writePrivateJSON(path, batch) != nil {
+	if common.WritePrivateJSON(path, batch) != nil {
 		slog.Error("temporary video receipt could not be saved", "user_id", batch.UserID)
 	}
 }
@@ -831,12 +799,12 @@ func videoTerminal(data []byte) bool {
 	return false
 }
 
-func (a *App) finishTemporaryTask(userID uint, taskID string, payload []byte) {
+func (a *Service) FinishTask(userID uint, taskID string, payload []byte) {
 	if !videoTerminal(payload) {
 		return
 	}
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	batches, err := a.temporaryBatches()
 	if err != nil {
 		return
@@ -850,9 +818,9 @@ func (a *App) finishTemporaryTask(userID uint, taskID string, payload []byte) {
 	}
 }
 
-func (a *App) maintainTemporaryMedia(ctx context.Context) {
+func (a *Service) Maintain(ctx context.Context) {
 	for {
-		a.temporaryMu.Lock()
+		a.mu.Lock()
 		settings, settingsErr := a.temporarySettings()
 		batches, err := a.temporaryBatches()
 		for id, batch := range batches {
@@ -885,7 +853,7 @@ func (a *App) maintainTemporaryMedia(ctx context.Context) {
 				}
 			}
 		}
-		a.temporaryMu.Unlock()
+		a.mu.Unlock()
 		if err != nil || settingsErr != nil {
 			slog.Warn("temporary media maintenance unavailable")
 		}
@@ -902,14 +870,14 @@ func (a *App) maintainTemporaryMedia(ctx context.Context) {
 				continue
 			}
 			req.Header.Set("Authorization", "Bearer "+key)
-			res, requestErr := a.relay.Do(req)
+			res, requestErr := a.client.Do(req)
 			if requestErr != nil {
 				continue
 			}
 			if res.StatusCode == http.StatusOK {
 				data, readErr := io.ReadAll(res.Body)
 				if readErr == nil {
-					a.finishTemporaryTask(batch.UserID, batch.TaskID, data)
+					a.FinishTask(batch.UserID, batch.TaskID, data)
 				}
 			}
 			res.Body.Close()
@@ -923,36 +891,36 @@ func (a *App) maintainTemporaryMedia(ctx context.Context) {
 		case <-ctx.Done():
 			timer.Stop()
 			return
-		case <-a.temporaryWake:
+		case <-a.wake:
 			timer.Stop()
 		case <-timer.C:
 		}
 	}
 }
 
-func (a *App) temporaryNotice(c *gin.Context) {
-	if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(currentUser(c).ID), 10) {
-		fail(c, 409, "Account changed; reload this page")
+func (a *Service) Notice(c *gin.Context) {
+	if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(httpx.User(c).ID), 10) {
+		httpx.Fail(c, 409, "Account changed; reload this page")
 		return
 	}
-	path := filepath.Join(a.cfg.DataDir, "preferences", fmt.Sprintf("temporary-notice-%d.json", currentUser(c).ID))
-	a.temporaryMu.Lock()
-	defer a.temporaryMu.Unlock()
+	path := filepath.Join(a.cfg.DataDir, "preferences", fmt.Sprintf("temporary-notice-%d.json", httpx.User(c).ID))
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	var preference struct {
 		Show bool `json:"show"`
 	}
 	preference.Show = true
 	if c.Request.Method == http.MethodPut {
-		if !body(c, &preference) {
+		if !httpx.DecodeJSON(c, &preference) {
 			return
 		}
-		if writePrivateJSON(path, preference) != nil {
-			fail(c, 503, "Preference could not be saved")
+		if common.WritePrivateJSON(path, preference) != nil {
+			httpx.Fail(c, 503, "Preference could not be saved")
 			return
 		}
-	} else if err := readPrivateJSON(path, &preference); err != nil && !errors.Is(err, os.ErrNotExist) {
-		fail(c, 503, "Preference unavailable")
+	} else if err := common.ReadPrivateJSON(path, &preference); err != nil && !errors.Is(err, os.ErrNotExist) {
+		httpx.Fail(c, 503, "Preference unavailable")
 		return
 	}
-	response(c, 200, preference)
+	httpx.JSON(c, 200, preference)
 }

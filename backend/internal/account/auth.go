@@ -1,13 +1,12 @@
-package main
+package account
 
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/hex"
+
 	"errors"
 	"fmt"
 	"mime"
@@ -26,17 +25,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/argon2"
 	"gorm.io/gorm"
+
+	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
+	"yuanyu-studio/backend/internal/projects"
 )
 
-func randomToken() string {
-	b := make([]byte, 32)
-	if _, e := rand.Read(b); e != nil {
-		panic(e)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
-func passwordHash(password string) string {
+func HashPassword(password string) string {
 	salt := make([]byte, 16)
 	if _, e := rand.Read(salt); e != nil {
 		panic(e)
@@ -44,7 +40,7 @@ func passwordHash(password string) string {
 	h := argon2.IDKey([]byte(password), salt, 2, 19*1024, 1, 32)
 	return "$argon2id$v=19$m=19456,t=2,p=1$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(h)
 }
-func passwordMatch(encoded, password string) bool {
+func PasswordMatches(encoded, password string) bool {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 {
 		return false
@@ -61,11 +57,12 @@ func passwordMatch(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(actual, want) == 1
 }
 
-var dummyPassword = passwordHash("unavailable-account-dummy-password")
+var dummyPassword = HashPassword("unavailable-account-dummy-password")
 
 var passwordBlocklist = map[string]bool{}
 
-func loadPasswordBlocklist(filename string) error {
+// LoadPasswordBlocklist 加载部署者指定的补充弱口令表。
+func LoadPasswordBlocklist(filename string) error {
 	if filename == "" {
 		return nil
 	}
@@ -81,7 +78,9 @@ func loadPasswordBlocklist(filename string) error {
 	}
 	return scanner.Err()
 }
-func passwordValid(p string) bool {
+
+// PasswordValid 检查本地账号密码是否符合强度要求。
+func PasswordValid(p string) bool {
 	if passwordBlocklist[strings.ToLower(p)] {
 		return false
 	}
@@ -115,17 +114,17 @@ func emailAddress(s string) (string, bool) {
 }
 
 type credentials struct{ Email, Password, Token string }
-type mailMessage struct{ Email, Subject, Text string }
+type MailMessage struct{ Email, Subject, Text string }
 
-func (a *App) sendMail(m mailMessage) error {
-	settings, err := a.mailSettings()
+func (a *Service) sendMail(m MailMessage) error {
+	settings, err := a.MailSettings()
 	if err != nil {
 		return err
 	}
 	return deliverMail(settings, m)
 }
 
-func deliverMail(settings mailSettings, m mailMessage) error {
+func deliverMail(settings mailSettings, m MailMessage) error {
 	if settings.Host == "" || settings.From == "" {
 		return errors.New("mail not configured")
 	}
@@ -191,58 +190,58 @@ func deliverMail(settings mailSettings, m mailMessage) error {
 	}
 	return client.Quit()
 }
-func (a *App) issueChallenge(tx *gorm.DB, u User, kind string, pendingPassword string) (mailMessage, error) {
-	token := randomToken()
-	if e := tx.Where("user_id = ? AND kind = ?", u.ID, kind).Delete(&Challenge{}).Error; e != nil {
-		return mailMessage{}, e
+func (a *Service) issueChallenge(tx *gorm.DB, u database.User, kind string, pendingPassword string) (MailMessage, error) {
+	token := common.RandomToken()
+	if e := tx.Where("user_id = ? AND kind = ?", u.ID, kind).Delete(&database.Challenge{}).Error; e != nil {
+		return MailMessage{}, e
 	}
-	ch := Challenge{ID: digest(token), UserID: u.ID, Kind: kind, PendingPassword: pendingPassword, ExpiresAt: time.Now().Add(30 * time.Minute)}
+	ch := database.Challenge{ID: common.Digest(token), UserID: u.ID, Kind: kind, PendingPassword: pendingPassword, ExpiresAt: time.Now().Add(30 * time.Minute)}
 	if e := tx.Create(&ch).Error; e != nil {
-		return mailMessage{}, e
+		return MailMessage{}, e
 	}
-	return mailMessage{Email: u.Email, Subject: "Yuanyu Studio account verification", Text: "Open Yuanyu Studio to continue:\n" + a.cfg.Origin + "/account#action=" + kind + "&token=" + url.QueryEscape(token) + "\nThis link expires in 30 minutes. If you did not request it, ignore this email."}, nil
+	return MailMessage{Email: u.Email, Subject: "Yuanyu Studio account verification", Text: "Open Yuanyu Studio to continue:\n" + a.cfg.Origin + "/account#action=" + kind + "&token=" + url.QueryEscape(token) + "\nThis link expires in 30 minutes. If you did not request it, ignore this email."}, nil
 }
-func (a *App) authLimited(c *gin.Context, email string) bool {
-	if a.limited("auth-ip:"+c.ClientIP(), 30, 15*time.Minute) || a.limited("auth-account:"+digest(email), 10, 15*time.Minute) {
-		fail(c, 429, "Too many attempts; try again later")
+func (a *Service) AuthLimited(c *gin.Context, email string) bool {
+	if a.rate.Limited("auth-ip:"+c.ClientIP(), 30, 15*time.Minute) || a.rate.Limited("auth-account:"+common.Digest(email), 10, 15*time.Minute) {
+		httpx.Fail(c, 429, "Too many attempts; try again later")
 		return true
 	}
 	return false
 }
-func (a *App) queueMail(c *gin.Context, m mailMessage) bool {
+func (a *Service) queueMail(c *gin.Context, m MailMessage) bool {
 	select {
 	case a.mail <- m:
 		return true
 	default:
-		fail(c, 503, "Email temporarily unavailable")
+		httpx.Fail(c, 503, "Email temporarily unavailable")
 		return false
 	}
 }
-func (a *App) register(c *gin.Context) {
+func (a *Service) Register(c *gin.Context) {
 	var in credentials
-	if !body(c, &in) {
+	if !httpx.DecodeJSON(c, &in) {
 		return
 	}
 	email, valid := emailAddress(in.Email)
-	if !valid || !passwordValid(in.Password) {
-		fail(c, 400, "Use a valid email and a password of 8 to 128 characters with letters, numbers, and symbols")
+	if !valid || !PasswordValid(in.Password) {
+		httpx.Fail(c, 400, "Use a valid email and a password of 8 to 128 characters with letters, numbers, and symbols")
 		return
 	}
-	if a.authLimited(c, email) {
+	if a.AuthLimited(c, email) {
 		return
 	}
-	settings, mailErr := a.mailSettings()
+	settings, mailErr := a.MailSettings()
 	if mailErr != nil || settings.Host == "" || settings.From == "" {
-		fail(c, 503, "Email service not configured")
+		httpx.Fail(c, 503, "Email service not configured")
 		return
 	}
-	hash := passwordHash(in.Password)
-	var message mailMessage
+	hash := HashPassword(in.Password)
+	var message MailMessage
 	e := a.db.Transaction(func(tx *gorm.DB) error {
-		var u User
-		e := lockForUpdate(tx).Where("email = ?", email).First(&u).Error
+		var u database.User
+		e := database.LockForUpdate(tx).Where("email = ?", email).First(&u).Error
 		if errors.Is(e, gorm.ErrRecordNotFound) {
-			u = User{Email: email, Password: dummyPassword}
+			u = database.User{Email: email, Password: dummyPassword}
 			if e = tx.Create(&u).Error; e != nil {
 				return e
 			}
@@ -257,48 +256,48 @@ func (a *App) register(c *gin.Context) {
 		return err
 	})
 	if e != nil {
-		fail(c, 503, "Registration temporarily unavailable")
+		httpx.Fail(c, 503, "Registration temporarily unavailable")
 		return
 	}
 	if message.Email != "" && !a.queueMail(c, message) {
 		return
 	}
-	a.audit("registration_requested", 0, c)
-	response(c, 202, gin.H{"message": "If eligible, a verification email has been sent"})
+	Audit("registration_requested", 0, c)
+	httpx.JSON(c, 202, gin.H{"message": "If eligible, a verification email has been sent"})
 }
-func (a *App) verify(c *gin.Context) { a.consumeChallenge(c, "verify") }
-func (a *App) reset(c *gin.Context)  { a.consumeChallenge(c, "reset") }
-func (a *App) consumeChallenge(c *gin.Context, kind string) {
+func (a *Service) Verify(c *gin.Context) { a.consumeChallenge(c, "verify") }
+func (a *Service) Reset(c *gin.Context)  { a.consumeChallenge(c, "reset") }
+func (a *Service) consumeChallenge(c *gin.Context, kind string) {
 	var in credentials
-	if !body(c, &in) {
+	if !httpx.DecodeJSON(c, &in) {
 		return
 	}
-	if len(in.Token) != 43 || (kind == "reset" && !passwordValid(in.Password)) {
-		fail(c, 400, "Invalid or expired link")
+	if len(in.Token) != 43 || (kind == "reset" && !PasswordValid(in.Password)) {
+		httpx.Fail(c, 400, "Invalid or expired link")
 		return
 	}
-	if a.authLimited(c, digest(in.Token)) {
+	if a.AuthLimited(c, common.Digest(in.Token)) {
 		return
 	}
 	hash := ""
 	if kind == "reset" {
-		hash = passwordHash(in.Password)
+		hash = HashPassword(in.Password)
 	}
 	var userID uint
 	e := a.db.Transaction(func(tx *gorm.DB) error {
-		var initial Challenge
-		if e := tx.Where("id = ? AND kind = ?", digest(in.Token), kind).First(&initial).Error; e != nil {
+		var initial database.Challenge
+		if e := tx.Where("id = ? AND kind = ?", common.Digest(in.Token), kind).First(&initial).Error; e != nil {
 			return e
 		}
-		var owner User
-		if e := lockForUpdate(tx).First(&owner, initial.UserID).Error; e != nil {
+		var owner database.User
+		if e := database.LockForUpdate(tx).First(&owner, initial.UserID).Error; e != nil {
 			return e
 		}
-		var ch Challenge
-		if e := lockForUpdate(tx).Where("id = ? AND kind = ? AND expires_at > ?", digest(in.Token), kind, time.Now()).First(&ch).Error; e != nil {
+		var ch database.Challenge
+		if e := database.LockForUpdate(tx).Where("id = ? AND kind = ? AND expires_at > ?", common.Digest(in.Token), kind, time.Now()).First(&ch).Error; e != nil {
 			return e
 		}
-		result := tx.Where("id = ? AND kind = ?", ch.ID, kind).Delete(&Challenge{})
+		result := tx.Where("id = ? AND kind = ?", ch.ID, kind).Delete(&database.Challenge{})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -312,40 +311,40 @@ func (a *App) consumeChallenge(c *gin.Context, kind string) {
 			}
 			return tx.Model(&owner).Updates(map[string]any{"verified": true, "password": ch.PendingPassword, "auth_version": gorm.Expr("auth_version + ?", 1)}).Error
 		}
-		if e := tx.Model(&User{}).Where("id = ?", ch.UserID).Updates(map[string]any{"password": hash, "auth_version": gorm.Expr("auth_version + ?", 1)}).Error; e != nil {
+		if e := tx.Model(&database.User{}).Where("id = ?", ch.UserID).Updates(map[string]any{"password": hash, "auth_version": gorm.Expr("auth_version + ?", 1)}).Error; e != nil {
 			return e
 		}
-		return tx.Where("user_id = ?", ch.UserID).Delete(&Session{}).Error
+		return tx.Where("user_id = ?", ch.UserID).Delete(&database.Session{}).Error
 	})
 	if e != nil {
-		fail(c, 400, "Invalid or expired link")
+		httpx.Fail(c, 400, "Invalid or expired link")
 		return
 	}
-	a.audit(kind+"_completed", userID, c)
-	response(c, 200, gin.H{"message": "Account updated; please sign in"})
+	Audit(kind+"_completed", userID, c)
+	httpx.JSON(c, 200, gin.H{"message": "Account updated; please sign in"})
 }
-func (a *App) forgot(c *gin.Context) {
+func (a *Service) Forgot(c *gin.Context) {
 	var in credentials
-	if !body(c, &in) {
+	if !httpx.DecodeJSON(c, &in) {
 		return
 	}
 	email, valid := emailAddress(in.Email)
 	if !valid {
-		fail(c, 400, "Invalid email")
+		httpx.Fail(c, 400, "Invalid email")
 		return
 	}
-	if a.authLimited(c, email) {
+	if a.AuthLimited(c, email) {
 		return
 	}
-	settings, mailErr := a.mailSettings()
+	settings, mailErr := a.MailSettings()
 	if mailErr != nil || settings.Host == "" || settings.From == "" {
-		fail(c, 503, "Email service not configured")
+		httpx.Fail(c, 503, "Email service not configured")
 		return
 	}
-	var message mailMessage
+	var message MailMessage
 	e := a.db.Transaction(func(tx *gorm.DB) error {
-		var u User
-		if e := lockForUpdate(tx).Where("email = ? AND verified = ?", email, true).First(&u).Error; e != nil {
+		var u database.User
+		if e := database.LockForUpdate(tx).Where("email = ? AND verified = ?", email, true).First(&u).Error; e != nil {
 			if errors.Is(e, gorm.ErrRecordNotFound) {
 				return nil
 			}
@@ -356,38 +355,38 @@ func (a *App) forgot(c *gin.Context) {
 		return e
 	})
 	if e != nil {
-		fail(c, 503, "Email temporarily unavailable")
+		httpx.Fail(c, 503, "Email temporarily unavailable")
 		return
 	}
 	if message.Email != "" && !a.queueMail(c, message) {
 		return
 	}
-	a.audit("password_reset_requested", 0, c)
-	response(c, 202, gin.H{"message": "If eligible, a recovery email has been sent"})
+	Audit("password_reset_requested", 0, c)
+	httpx.JSON(c, 202, gin.H{"message": "If eligible, a recovery email has been sent"})
 }
-func (a *App) cookieName() string {
+func (a *Service) CookieName() string {
 	if a.cfg.Development {
 		return "yuanyu_session"
 	}
 	return "__Host-yuanyu_session"
 }
-func (a *App) cookie(c *gin.Context, value string, maxAge int) {
-	http.SetCookie(c.Writer, &http.Cookie{Name: a.cookieName(), Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
+func (a *Service) cookie(c *gin.Context, value string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: a.CookieName(), Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: !a.cfg.Development, SameSite: http.SameSiteStrictMode})
 }
-func (a *App) login(c *gin.Context) {
+func (a *Service) Login(c *gin.Context) {
 	var in credentials
-	if !body(c, &in) {
+	if !httpx.DecodeJSON(c, &in) {
 		return
 	}
 	account := strings.ToLower(strings.TrimSpace(in.Email))
-	if a.authLimited(c, account) {
+	if a.AuthLimited(c, account) {
 		return
 	}
 	if len(in.Password) > 512 {
-		fail(c, 401, "Invalid email or password")
+		httpx.Fail(c, 401, "Invalid email or password")
 		return
 	}
-	var u User
+	var u database.User
 	identity, isEmail := emailAddress(account)
 	var e error
 	if isEmail {
@@ -409,63 +408,63 @@ func (a *App) login(c *gin.Context) {
 	if e != nil {
 		hash = dummyPassword
 	}
-	match := passwordMatch(hash, in.Password)
+	match := PasswordMatches(hash, in.Password)
 	if e != nil || !match || !u.Verified || u.Disabled {
-		a.audit("login_failed", 0, c)
-		fail(c, 401, "Invalid email or password")
+		Audit("login_failed", 0, c)
+		httpx.Fail(c, 401, "Invalid email or password")
 		return
 	}
-	token := randomToken()
+	token := common.RandomToken()
 	now := time.Now()
-	session := Session{ID: digest(token), UserID: u.ID, AuthVersion: u.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
+	session := database.Session{ID: common.Digest(token), UserID: u.ID, AuthVersion: u.AuthVersion, CreatedAt: now, LastSeen: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}
 	e = a.db.Transaction(func(tx *gorm.DB) error {
-		if old, e := c.Cookie(a.cookieName()); e == nil {
-			if e = tx.Where("id = ?", digest(old)).Delete(&Session{}).Error; e != nil {
+		if old, e := c.Cookie(a.CookieName()); e == nil {
+			if e = tx.Where("id = ?", common.Digest(old)).Delete(&database.Session{}).Error; e != nil {
 				return e
 			}
 		}
 		return tx.Create(&session).Error
 	})
 	if e != nil {
-		fail(c, 503, "Sign in temporarily unavailable")
+		httpx.Fail(c, 503, "Sign in temporarily unavailable")
 		return
 	}
 	a.cookie(c, token, 7*24*3600)
-	a.audit("login_succeeded", u.ID, c)
-	if old, err := c.Cookie(a.cookieName()); err == nil {
-		a.identities.Delete(digest(old))
+	Audit("login_succeeded", u.ID, c)
+	if old, err := c.Cookie(a.CookieName()); err == nil {
+		a.identities.Delete(common.Digest(old))
 	}
-	response(c, 200, gin.H{"user": a.publicUser(c, u)})
+	httpx.JSON(c, 200, gin.H{"user": a.publicUser(c, u)})
 }
-func (a *App) authenticated() gin.HandlerFunc {
+func (a *Service) Authenticated() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token, e := c.Cookie(a.cookieName())
+		token, e := c.Cookie(a.CookieName())
 		if e != nil || len(token) != 43 {
-			fail(c, 401, "Sign in required")
+			httpx.Fail(c, 401, "Sign in required")
 			c.Abort()
 			return
 		}
-		var s Session
+		var s database.Session
 		now := time.Now()
-		if e = a.db.Where("id = ? AND expires_at > ? AND last_seen > ?", digest(token), now, now.Add(-24*time.Hour)).First(&s).Error; e != nil {
-			fail(c, 401, "Sign in required")
+		if e = a.db.Where("id = ? AND expires_at > ? AND last_seen > ?", common.Digest(token), now, now.Add(-24*time.Hour)).First(&s).Error; e != nil {
+			httpx.Fail(c, 401, "Sign in required")
 			c.Abort()
 			return
 		}
-		var u User
+		var u database.User
 		if a.db.First(&u, s.UserID).Error != nil || !u.Verified || u.Disabled || u.AuthVersion != s.AuthVersion {
-			fail(c, 401, "Sign in required")
+			httpx.Fail(c, 401, "Sign in required")
 			c.Abort()
 			return
 		}
 		if strings.HasPrefix(u.Email, "yuanyu:") && !a.validateYuanyu(c, s.ID, u) {
-			fail(c, 401, "Sign in required")
+			httpx.Fail(c, 401, "Sign in required")
 			c.Abort()
 			return
 		}
 		if now.Sub(s.LastSeen) > time.Minute {
-			if a.db.Model(&Session{}).Where("id = ?", s.ID).Update("last_seen", now).Error != nil {
-				fail(c, 503, "Session unavailable")
+			if a.db.Model(&database.Session{}).Where("id = ?", s.ID).Update("last_seen", now).Error != nil {
+				httpx.Fail(c, 503, "Session unavailable")
 				c.Abort()
 				return
 			}
@@ -475,18 +474,17 @@ func (a *App) authenticated() gin.HandlerFunc {
 		c.Next()
 	}
 }
-func currentUser(c *gin.Context) User { return c.MustGet("user").(User) }
-func (a *App) me(c *gin.Context) {
-	u := currentUser(c)
+func (a *Service) Me(c *gin.Context) {
+	u := httpx.User(c)
 	var n int64
-	if a.db.Model(&Project{}).Where("user_id = ?", u.ID).Count(&n).Error != nil {
-		fail(c, 503, "Storage unavailable")
+	if a.db.Model(&database.Project{}).Where("user_id = ?", u.ID).Count(&n).Error != nil {
+		httpx.Fail(c, 503, "Storage unavailable")
 		return
 	}
-	response(c, 200, gin.H{"user": a.publicUser(c, u), "limits": a.limits(), "usedBytes": u.UsedBytes, "projectCount": n})
+	httpx.JSON(c, 200, gin.H{"user": a.publicUser(c, u), "limits": projects.Limits(a.cfg), "usedBytes": u.UsedBytes, "projectCount": n})
 }
 
-func (a *App) publicUser(c *gin.Context, u User) gin.H {
+func (a *Service) publicUser(c *gin.Context, u database.User) gin.H {
 	if profile, ok := c.Get("yuanyu_user"); ok {
 		p := profile.(yuanyuUser)
 		if strings.HasPrefix(u.Email, "yuanyu:") {
@@ -494,7 +492,7 @@ func (a *App) publicUser(c *gin.Context, u User) gin.H {
 		}
 		return gin.H{"id": u.ID, "email": u.Email, "username": u.Email, "displayName": u.Email, "provider": "local", "yuanyuLinked": true, "yuanyuUsername": p.Username, "admin": u.Admin}
 	}
-	var linked YuanyuAccount
+	var linked database.YuanyuAccount
 	linkedAccount := a.db.Where("user_id = ?", u.ID).First(&linked).Error == nil
 	username, email := u.Email, u.Email
 	if u.LoginName != nil {
@@ -502,9 +500,9 @@ func (a *App) publicUser(c *gin.Context, u User) gin.H {
 	}
 	return gin.H{"id": u.ID, "email": email, "username": username, "displayName": username, "provider": "local", "yuanyuLinked": linkedAccount, "yuanyuUsername": linked.Username, "admin": u.Admin}
 }
-func (a *App) logout(c *gin.Context) {
-	if a.db.Where("id = ?", c.MustGet("session")).Delete(&Session{}).Error != nil {
-		fail(c, 503, "Sign out unavailable")
+func (a *Service) Logout(c *gin.Context) {
+	if a.db.Where("id = ?", c.MustGet("session")).Delete(&database.Session{}).Error != nil {
+		httpx.Fail(c, 503, "Sign out unavailable")
 		return
 	}
 	if value, found := a.identities.LoadAndDelete(c.MustGet("session")); found {
@@ -513,10 +511,10 @@ func (a *App) logout(c *gin.Context) {
 		_, err := identity.request(c.Request.Context(), http.MethodPost, "/api/user/auth/logout", gin.H{})
 		identity.mu.Unlock()
 		if err != nil {
-			a.audit("yuanyu_logout_unavailable", currentUser(c).ID, c)
+			Audit("yuanyu_logout_unavailable", httpx.User(c).ID, c)
 		}
 	}
 	a.cookie(c, "", -1)
-	a.audit("logout", currentUser(c).ID, c)
-	response(c, 200, gin.H{"message": "Signed out"})
+	Audit("logout", httpx.User(c).ID, c)
+	httpx.JSON(c, 200, gin.H{"message": "Signed out"})
 }

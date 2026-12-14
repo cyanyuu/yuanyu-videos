@@ -1,4 +1,4 @@
-package main
+package relay
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"yuanyu-studio/backend/internal/common"
+	"yuanyu-studio/backend/internal/database"
+	"yuanyu-studio/backend/internal/httpx"
 )
 
 var videoPath = regexp.MustCompile(`^/v1/videos/[A-Za-z0-9_-]{1,200}(/content)?$`)
@@ -29,7 +31,7 @@ func allowedRelay(method, path string) bool {
 	}
 	return false
 }
-func (a *App) proxy(c *gin.Context) {
+func (a *Service) Proxy(c *gin.Context) {
 	requestPath := c.Param("path")
 	if requestPath == "/v1/models" {
 		defer func() {
@@ -44,7 +46,7 @@ func (a *App) proxy(c *gin.Context) {
 				case 502, 504:
 					code = "MODEL_LIST_CONNECTION"
 				}
-				event := ConfigurationError{Code: code, HTTPStatus: status, UserID: currentUser(c).ID}
+				event := database.ConfigurationError{Code: code, HTTPStatus: status, UserID: httpx.User(c).ID}
 				if a.db.Create(&event).Error != nil {
 					slog.Error("configuration error recording failed", "code", code)
 				}
@@ -52,11 +54,11 @@ func (a *App) proxy(c *gin.Context) {
 		}()
 	}
 	if !allowedRelay(c.Request.Method, requestPath) || strings.ContainsAny(requestPath, "\\%") {
-		fail(c, 404, "Unsupported upstream endpoint")
+		httpx.Fail(c, 404, "Unsupported upstream endpoint")
 		return
 	}
 	if origin := c.GetHeader("Origin"); origin != "" && origin != a.cfg.Origin {
-		fail(c, 403, "Origin rejected")
+		httpx.Fail(c, 403, "Origin rejected")
 		return
 	}
 	key := c.GetHeader("X-API-Key")
@@ -64,31 +66,31 @@ func (a *App) proxy(c *gin.Context) {
 		key = strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	}
 	if key == "" || len(key) > 1024 || strings.ContainsAny(key, "\r\n") {
-		fail(c, 401, "API key required")
+		httpx.Fail(c, 401, "API key required")
 		return
 	}
-	if !a.prepareTemporarySubmission(c, key) {
+	if !a.media.PrepareSubmission(c, key) {
 		return
 	}
-	if a.limited("relay:"+c.ClientIP(), 120, time.Minute) {
-		fail(c, 429, "Too many requests")
+	if a.rate.Limited("relay:"+c.ClientIP(), 120, time.Minute) {
+		httpx.Fail(c, 429, "Too many requests")
 		return
 	}
 	select {
-	case a.relaySlots <- struct{}{}:
-		defer func() { <-a.relaySlots }()
+	case a.slots <- struct{}{}:
+		defer func() { <-a.slots }()
 	default:
-		fail(c, 429, "Generation capacity reached; try again later")
+		httpx.Fail(c, 429, "Generation capacity reached; try again later")
 		return
 	}
 	query, e := url.ParseQuery(c.Request.URL.RawQuery)
 	if e != nil {
-		fail(c, 400, "Invalid query")
+		httpx.Fail(c, 400, "Invalid query")
 		return
 	}
 	for k := range query {
 		if k != "after" && k != "limit" && k != "order" {
-			fail(c, 400, "Unsupported query")
+			httpx.Fail(c, 400, "Unsupported query")
 			return
 		}
 	}
@@ -101,18 +103,18 @@ func (a *App) proxy(c *gin.Context) {
 	if c.Request.Method == http.MethodPost {
 		data, err := io.ReadAll(c.Request.Body)
 		if err != nil {
-			fail(c, 413, "Request too large")
+			httpx.Fail(c, 413, "Request too large")
 			return
 		}
 		if err = validateRelayBody(data, c.GetHeader("Content-Type")); err != nil {
-			fail(c, 400, err.Error())
+			httpx.Fail(c, 400, err.Error())
 			return
 		}
 		requestBody = bytes.NewReader(data)
 	}
 	req, e := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, upstream, requestBody)
 	if e != nil {
-		fail(c, 400, "Invalid request")
+		httpx.Fail(c, 400, "Invalid request")
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
@@ -121,17 +123,17 @@ func (a *App) proxy(c *gin.Context) {
 	if c.GetHeader("Range") != "" {
 		req.Header.Set("Range", c.GetHeader("Range"))
 	}
-	res, e := a.relay.Do(req)
+	res, e := a.client.Do(req)
 	if e != nil {
 		slog.Warn("model upstream request failed", "method", req.Method, "path", requestPath, "error", e)
-		fail(c, 502, "Upstream request failed")
+		httpx.Fail(c, 502, "Upstream request failed")
 		return
 	}
 	defer res.Body.Close()
 	// Error payloads can echo bearer keys. Keep upstream status without relaying untrusted diagnostics.
 	if res.StatusCode >= 300 {
 		if res.StatusCode == http.StatusUnauthorized {
-			response(c, res.StatusCode, gin.H{"error": gin.H{"code": "UPSTREAM_KEY_REJECTED", "message": "Yuanyu API rejected this model API key"}})
+			httpx.JSON(c, res.StatusCode, gin.H{"error": gin.H{"code": "UPSTREAM_KEY_REJECTED", "message": "Yuanyu API rejected this model API key"}})
 			return
 		}
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
@@ -149,24 +151,24 @@ func (a *App) proxy(c *gin.Context) {
 			}
 			if message != "" && len(message) <= 512 {
 				message = strings.ReplaceAll(message, key, "[redacted]")
-				response(c, res.StatusCode, gin.H{"error": gin.H{"code": payload.Error.Code, "message": message}})
+				httpx.JSON(c, res.StatusCode, gin.H{"error": gin.H{"code": payload.Error.Code, "message": message}})
 				return
 			}
 		}
-		fail(c, res.StatusCode, "Upstream rejected request; check model, key and account balance")
+		httpx.Fail(c, res.StatusCode, "Upstream rejected request; check model, key and account balance")
 		return
 	}
 	// Video JSON responses carry task receipts and terminal states. Do not buffer streams or media.
 	if c.Request.Method == http.MethodPost && requestPath == "/v1/videos" || c.Request.Method == http.MethodGet && videoPath.MatchString(requestPath) && !strings.HasSuffix(requestPath, "/content") {
 		data, err := io.ReadAll(res.Body)
 		if err != nil {
-			fail(c, 502, "Upstream request failed")
+			httpx.Fail(c, 502, "Upstream request failed")
 			return
 		}
 		if c.Request.Method == http.MethodPost {
-			a.recordTemporaryTask(c, data)
+			a.media.RecordTask(c, data)
 		} else {
-			a.finishTemporaryTask(currentUser(c).ID, strings.TrimPrefix(requestPath, "/v1/videos/"), data)
+			a.media.FinishTask(httpx.User(c).ID, strings.TrimPrefix(requestPath, "/v1/videos/"), data)
 		}
 		c.Data(res.StatusCode, res.Header.Get("Content-Type"), data)
 		return
