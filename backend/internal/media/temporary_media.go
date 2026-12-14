@@ -865,7 +865,14 @@ func (a *Service) Maintain(ctx context.Context) {
 			if keyErr != nil {
 				continue
 			}
-			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://yuanyuapi.cyanyuu.com/v1/videos/"+url.PathEscape(batch.TaskID), nil)
+			modelAPIURL := "https://yuanyuapi.cyanyuu.com"
+			var modelSettings struct {
+				URL string `json:"url"`
+			}
+			if common.ReadPrivateJSON(filepath.Join(a.cfg.DataDir, "model-api-settings.json"), &modelSettings) == nil && modelSettings.URL != "" {
+				modelAPIURL = strings.TrimRight(modelSettings.URL, "/")
+			}
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, modelAPIURL+"/v1/videos/"+url.PathEscape(batch.TaskID), nil)
 			if reqErr != nil {
 				continue
 			}

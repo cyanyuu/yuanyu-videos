@@ -94,7 +94,12 @@ func (a *Service) Proxy(c *gin.Context) {
 			return
 		}
 	}
-	upstream := "https://yuanyuapi.cyanyuu.com" + requestPath
+	modelAPIURL, err := a.ModelAPIURL()
+	if err != nil {
+		httpx.Fail(c, 503, "Model API settings unavailable")
+		return
+	}
+	upstream := modelAPIURL + requestPath
 	if len(query) > 0 {
 		upstream += "?" + query.Encode()
 	}

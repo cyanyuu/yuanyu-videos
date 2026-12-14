@@ -96,6 +96,8 @@ func (a *App) router() *gin.Engine {
 	admin.GET("/mail", a.accounts.GetMailSettings)
 	admin.PUT("/mail", a.accounts.SaveMailSettings)
 	admin.POST("/mail/test", a.accounts.TestMailSettings)
+	admin.GET("/model-api", a.getModelAPISettings)
+	admin.PUT("/model-api", a.saveModelAPISettings)
 	cloud := api.Group("/cloud", a.accounts.Authenticated(), func(c *gin.Context) {
 		if c.GetHeader("X-Studio-User") != strconv.FormatUint(uint64(httpx.User(c).ID), 10) {
 			httpx.Fail(c, 409, "Account changed; reload this page")

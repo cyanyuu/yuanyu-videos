@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useMatch, Link } from "react-router-dom";
-import { ArrowLeft, Cloud, FolderOpen, HardDrive, History, Image, Mail, Menu, Moon, Settings2, Sun, UserRound, UsersRound, X } from "lucide-react";
+import { ArrowLeft, Cloud, FolderOpen, Globe, HardDrive, History, Image, Mail, Menu, Moon, Settings2, Sun, UserRound, UsersRound, X } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { UserStatusActions } from "@infinite-canvas/workbench/components/layout/user-status-actions";
 import { AppConfigModal } from "@infinite-canvas/workbench/components/layout/app-config-modal";
@@ -20,7 +20,7 @@ export default function StudioShell() {
     const theme = useThemeStore((state) => state.theme);
     const inSystemSettings = location.pathname.startsWith("/admin/settings");
     const navigation = [["/", t("Workspace"), FolderOpen], ["/canvas", t("Local projects"), HardDrive], ["/cloud", t("Cloud projects"), Cloud], ["/create", t("Generate"), Image], ["/create/history", t("History"), History]] as const;
-    const settingsNavigation = [["/admin/settings/mail", t("Email settings"), Mail], ["/admin/settings/temporary-media", t("Reference hosting"), Settings2]] as const;
+    const settingsNavigation = [["/admin/settings/mail", t("Email settings"), Mail], ["/admin/settings/model-api", t("Model API"), Globe], ["/admin/settings/temporary-media", t("Reference hosting"), Settings2]] as const;
     return <div className={`studio-shell ${canvas ? "studio-shell-canvas" : ""}`}>
         <CloudSyncRuntime />
         <TemporaryMediaNotice />

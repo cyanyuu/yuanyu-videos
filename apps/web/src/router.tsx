@@ -9,6 +9,7 @@ import StudioCloud from "./studio/cloud-panel";
 import StudioUsers from "./studio/users";
 import TemporaryMediaSettings from "./studio/temporary-media-settings";
 import StudioMailSettings from "./studio/mail-settings";
+import ModelAPISettings from "./studio/model-api-settings";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
             { path: "/admin/settings", element: <SystemSettings />, children: [
                 { index: true, element: <Navigate to="mail" replace /> },
                 { path: "mail", element: <StudioMailSettings /> },
+                { path: "model-api", element: <ModelAPISettings /> },
                 { path: "temporary-media", element: <TemporaryMediaSettings /> },
             ] },
             { path: "/cloud", element: <StudioCloud /> },
