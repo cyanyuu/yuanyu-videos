@@ -5,6 +5,7 @@ import { modelCapabilities } from "./models.js";
 import type { AgentModelSettings } from "./model-execution.js";
 
 export type ModelListFormat = "openai" | "gemini";
+export type ListedChannelModel = { name: string; supportedEndpointTypes: string[] };
 
 export type ChannelModel = {
     name: string;

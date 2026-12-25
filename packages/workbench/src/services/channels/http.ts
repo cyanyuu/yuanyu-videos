@@ -1,4 +1,4 @@
-import type { ChannelSnapshot } from "@infinite-canvas/shared/channels";
+import type { ChannelSnapshot, ListedChannelModel } from "@infinite-canvas/shared/channels";
 import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { requestStorage } from "@workbench/lib/storage-request";
@@ -19,7 +19,10 @@ export function createHttpChannels(): ChannelAdapter {
             try {
                 const response = await fetch("/api/channels/models", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ groupId: group.id, format }), signal });
                 const data = await response.json();
-                if (response.ok && Array.isArray(data) && data.every((item) => typeof item === "string")) return data;
+                if (response.ok && Array.isArray(data) && data.every((item): item is ListedChannelModel =>
+                    typeof item?.name === "string" && Array.isArray(item.supportedEndpointTypes) &&
+                    item.supportedEndpointTypes.every((value: unknown) => typeof value === "string")
+                )) return data;
                 const code = data?.error?.code;
                 if (code === "STORAGE_UNAVAILABLE" || code === "STORAGE_INVALID") throw new StorageError(code);
                 throw new ModelExecutionError(Object.hasOwn(modelErrorMessages, code) ? code : "MODEL_LIST_FAILED");

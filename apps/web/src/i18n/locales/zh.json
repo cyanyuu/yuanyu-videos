@@ -1,4 +1,7 @@
 {
+  "Choose a type for models whose type could not be detected.": "请选择未能识别用途的模型类型。",
+  "Choose model type": "选择模型用途",
+  "Save models": "保存模型",
   "5 cloud projects · 50 MB storage": "5 个云端项目 · 50 MB 空间",
   "5 projects, 50 MB. Only what you choose to sync.": "5 个项目，50 MB 空间。只同步你选中的作品。",
   "A home for selected projects": "给选中的作品，一个云端空间",
