@@ -33,6 +33,7 @@ const options = {
 
 type Input = {
     model?: string;
+    baseUrl?: string;
     images?: string[];
     videos?: string[];
     audios?: string[];
@@ -689,7 +690,12 @@ for (const video of videoFixtures) {
                 name: "处理中状态 " + (index + 1),
                 input: { taskId: video.taskId || "task-1" },
                 steps: [{ ...video.query, response }],
-                result: { status: "pending" },
+                result: {
+                    status: "pending",
+                    ...(video.id === "openai-video" && typeof response === "object" && response !== null && "progress" in response
+                        ? { progress: Number(String(response.progress).replace("%", "")) }
+                        : {}),
+                },
             })),
             {
                 name: "完成后返回视频或带鉴权下载成品",
@@ -1012,6 +1018,35 @@ test("Seedance references use public metadata URLs instead of multipart files", 
         }],
         result: { id: "ref-d1" },
     });
+});
+
+test("Yuanyu video models use public URLs and the gateway plugin JSON contract", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    for (const model of ["happywan", "happywan_prime", "new-zk-video-model"]) {
+        await checkCase(script, {
+            name: `${model} reference image`,
+            input: { model, baseUrl: "https://yuanyuapi.cyanyuu.com/v1", images: [imageUrl], options: { mode: "frames" } },
+            steps: [{
+                method: "post",
+                url: root + "/v1/videos",
+                headers: bearer,
+                data: {
+                    model,
+                    prompt: "测试提示词",
+                    seconds: "6",
+                    metadata: {
+                        content: [{ type: "image_url", image_url: { url: imageUrl }, role: "reference_image" }],
+                        resolution: "720p",
+                        ratio: "16:9",
+                        generate_audio: true,
+                        watermark: false,
+                    },
+                },
+                response: { id: "happywan-task" },
+            }],
+            result: { id: "happywan-task" },
+        });
+    }
 });
 
 test("Wan 3.0 uses the Yuanyu Videos-compatible request and configurable prompt extension", async () => {

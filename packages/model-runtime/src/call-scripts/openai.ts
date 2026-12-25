@@ -222,11 +222,17 @@ if (taskId) {
             }),
         };
     }
-    const progress = Number(String(state.progress ?? "").replace("%", ""));
+    const progressValue = String(state.progress ?? "").replace("%", "").trim();
+    const progress = progressValue ? Number(progressValue) : NaN;
     return { status: "pending", ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
 }
-// 源语 Doubao 插件要求公开素材 URL，不能上传 input_reference 文件。
-if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
+// 源语视频插件要求公开素材 URL，不能上传 input_reference 文件。
+let host = "";
+try {
+    host = new URL(params.baseUrl).hostname.toLowerCase();
+} catch {}
+const isYuanyuGateway = host === "yuanyuapi.cyanyuu.com";
+if (isYuanyuGateway || /seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
     const isWan3 = /^wan3(?:\.0)?(?:-|$)/i.test(model);
     const isSeedance = /seedance|seedence/i.test(model);
     const content = [];
@@ -235,7 +241,9 @@ if (/seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
             const url = await utils.toPublicUrl(source);
             const item = { type: type + "_url", [type + "_url"]: { url } };
             if (type === "image") {
-                item.role = options.mode === "frames" && index < 2 ? (index === 0 ? "first_frame" : "last_frame") : "reference_image";
+                item.role = isYuanyuGateway || options.mode !== "frames" || index >= 2
+                    ? "reference_image"
+                    : index === 0 ? "first_frame" : "last_frame";
             } else {
                 item.role = "reference_" + type;
             }
