@@ -173,6 +173,11 @@ return text;`),
         invertInDark: true,
         capability: "video",
         source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
+let host = "";
+try {
+    host = new URL(params.baseUrl).hostname.toLowerCase();
+} catch {}
+const isYuanyuGateway = host === "yuanyuapi.cyanyuu.com";
 // taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
 function unwrap(payload) {
     if (taskId && (payload.status === "failed" || payload.status === "cancelled" || payload.code === "fail_to_fetch_task")) {
@@ -201,6 +206,14 @@ if (taskId) {
     if (state.status === "failed" || state.status === "cancelled" || state.code === "fail_to_fetch_task") {
         return { status: "failed", message: failureMessage(state) };
     }
+    if (isYuanyuGateway && state.status === "completed") {
+        return {
+            status: "completed",
+            result: await utils.http.get("/videos/" + encodeURIComponent(taskId) + "/content", {
+                responseType: "blob",
+            }),
+        };
+    }
     const url =
         state.metadata?.url ||
         state.video_url ||
@@ -227,11 +240,6 @@ if (taskId) {
     return { status: "pending", ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
 }
 // 源语视频插件要求公开素材 URL，不能上传 input_reference 文件。
-let host = "";
-try {
-    host = new URL(params.baseUrl).hostname.toLowerCase();
-} catch {}
-const isYuanyuGateway = host === "yuanyuapi.cyanyuu.com";
 if (isYuanyuGateway || /seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
     const isWan3 = /^wan3(?:\.0)?(?:-|$)/i.test(model);
     const isSeedance = /seedance|seedence/i.test(model);
@@ -241,19 +249,25 @@ if (isYuanyuGateway || /seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {
             const url = await utils.toPublicUrl(source);
             const item = { type: type + "_url", [type + "_url"]: { url } };
             if (type === "image") {
-                item.role = isYuanyuGateway || options.mode !== "frames" || index >= 2
-                    ? "reference_image"
-                    : index === 0 ? "first_frame" : "last_frame";
+                item.role = isYuanyuGateway && options.mode === "frames" && index < 2
+                    ? index === 0 ? "first_frame" : "last_frame"
+                    : "reference_image";
             } else {
                 item.role = "reference_" + type;
             }
             content.push(item);
         }
     }
-    const referencePrompt = isWan3 && content.length && options.mode === "reference"
-        ? "\n请严格参考并使用素材：" + content.filter((item) => item.role === "reference_image").map((_, index) => "图" + (index + 1)).join("、") + "。"
+    const referencePrompt = isYuanyuGateway && content.length && options.mode === "reference"
+        ? "\n请在提示词中使用 " + [
+            images.length && Array.from({ length: images.length }, (_, index) => "@图片" + (index + 1)).join("、"),
+            videos.length && Array.from({ length: videos.length }, (_, index) => "@视频" + (index + 1)).join("、"),
+            audios.length && Array.from({ length: audios.length }, (_, index) => "@音频" + (index + 1)).join("、"),
+        ].filter(Boolean).join("、") + " 对应引用参考素材。"
+        : isWan3 && content.length && options.mode === "reference"
+            ? "\n请严格参考并使用素材：" + content.filter((item) => item.role === "reference_image").map((_, index) => "图" + (index + 1)).join("、") + "。"
         : "";
-    const seedanceReferencePrompt = isSeedance && images.length && options.mode === "reference"
+    const seedanceReferencePrompt = !isYuanyuGateway && isSeedance && images.length && options.mode === "reference"
         ? "\n请以参考图作为主要视觉依据，并按提示词描述的动作和场景生成。"
         : "";
     const media = isWan3 ? content.map((item) => ({

@@ -78,7 +78,7 @@ async function checkCase(script: CallScript, sample: Case) {
         result = await main({
             capability: script.capability,
             model: "test-model",
-            baseUrl: root + "/v1",
+            baseUrl: sample.input?.baseUrl ?? root + "/v1",
             apiKey: "test-key",
             prompt: "测试提示词",
             systemPrompt: "请用中文回答",
@@ -1020,12 +1020,12 @@ test("Seedance references use public metadata URLs instead of multipart files", 
     });
 });
 
-test("Yuanyu video models use public URLs and the gateway plugin JSON contract", async () => {
+test("Yuanyu video models send first and last frame roles to the gateway adapter", async () => {
     const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
-    for (const model of ["happywan", "happywan_prime", "new-zk-video-model"]) {
+    for (const model of ["happywan", "happywan_prime", "seedance_2_mini", "seedance_2.5"]) {
         await checkCase(script, {
-            name: `${model} reference image`,
-            input: { model, baseUrl: "https://yuanyuapi.cyanyuu.com/v1", images: [imageUrl], options: { mode: "frames" } },
+            name: model + " first and last frames",
+            input: { model, baseUrl: "https://yuanyuapi.cyanyuu.com/v1", images: [imageUrl, lastImageUrl], options: { mode: "frames" } },
             steps: [{
                 method: "post",
                 url: root + "/v1/videos",
@@ -1035,7 +1035,10 @@ test("Yuanyu video models use public URLs and the gateway plugin JSON contract",
                     prompt: "测试提示词",
                     seconds: "6",
                     metadata: {
-                        content: [{ type: "image_url", image_url: { url: imageUrl }, role: "reference_image" }],
+                        content: [
+                            { type: "image_url", image_url: { url: imageUrl }, role: "first_frame" },
+                            { type: "image_url", image_url: { url: lastImageUrl }, role: "last_frame" },
+                        ],
                         resolution: "720p",
                         ratio: "16:9",
                         generate_audio: true,
@@ -1047,6 +1050,60 @@ test("Yuanyu video models use public URLs and the gateway plugin JSON contract",
             result: { id: "happywan-task" },
         });
     }
+});
+
+test("Yuanyu all-reference mode keeps every media role as a reference", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    for (const model of ["seedance_2_mini", "happywan"]) {
+        await checkCase(script, {
+            name: model + " all-reference image, video and audio",
+            input: {
+                model,
+                baseUrl: "https://yuanyuapi.cyanyuu.com/v1",
+                images: [imageUrl, lastImageUrl],
+                videos: [videoUrl],
+                audios: [audioUrl],
+                options: { mode: "reference" },
+            },
+            steps: [{
+                method: "post",
+                url: root + "/v1/videos",
+                headers: bearer,
+                data: {
+                    model,
+                    prompt: "测试提示词\n请在提示词中使用 @图片1、@图片2、@视频1、@音频1 对应引用参考素材。",
+                    seconds: "6",
+                    metadata: {
+                        content: [
+                            { type: "image_url", image_url: { url: imageUrl }, role: "reference_image" },
+                            { type: "image_url", image_url: { url: lastImageUrl }, role: "reference_image" },
+                            { type: "video_url", video_url: { url: videoUrl }, role: "reference_video" },
+                            { type: "audio_url", audio_url: { url: audioUrl }, role: "reference_audio" },
+                        ],
+                        resolution: "720p",
+                        ratio: "16:9",
+                        generate_audio: true,
+                        watermark: false,
+                    },
+                },
+                response: { id: "reference-task" },
+            }],
+            result: { id: "reference-task" },
+        });
+    }
+});
+
+test("Yuanyu video results download through the gateway artifact endpoint", async () => {
+    const script = builtinCallScripts.find((item) => item.id === "openai-video")!;
+    await checkCase(script, {
+        name: "CDN result URL is downloaded by the gateway",
+        input: { model: "happywan", baseUrl: "https://yuanyuapi.cyanyuu.com/v1", taskId: "task-1" },
+        steps: [
+            { method: "get", url: root + "/v1/videos/task-1", headers: bearer, response: { status: "completed", video_url: videoUrl } },
+            { method: "get", url: root + "/v1/videos/task-1/content", headers: bearer, responseType: "blob", response: videoBlob },
+        ],
+        result: { status: "completed", result: videoBlob },
+    });
 });
 
 test("Wan 3.0 uses the Yuanyu Videos-compatible request and configurable prompt extension", async () => {
