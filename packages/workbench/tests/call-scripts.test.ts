@@ -692,6 +692,11 @@ for (const video of videoFixtures) {
                 steps: [{ ...video.query, response }],
                 result: {
                     status: "pending",
+                    ...(video.id.startsWith("openai-") && typeof response === "object" && response !== null && "status" in response && response.status === "queued"
+                        ? { phase: "queued" }
+                        : video.id.startsWith("openai-") && typeof response === "object" && response !== null && "status" in response && response.status === "in_progress"
+                            ? { phase: "in_progress" }
+                            : {}),
                     ...(video.id === "openai-video" && typeof response === "object" && response !== null && "progress" in response
                         ? { progress: Number(String(response.progress).replace("%", "")) }
                         : {}),

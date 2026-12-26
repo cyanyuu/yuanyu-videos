@@ -237,7 +237,8 @@ if (taskId) {
     }
     const progressValue = String(state.progress ?? "").replace("%", "").trim();
     const progress = progressValue ? Number(progressValue) : NaN;
-    return { status: "pending", ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
+    const phase = state.status === "queued" ? "queued" : ["in_progress", "running", "processing"].includes(state.status) ? "in_progress" : undefined;
+    return { status: "pending", ...(phase ? { phase } : {}), ...(Number.isFinite(progress) && progress >= 0 && progress <= 100 ? { progress } : {}) };
 }
 // 源语视频插件要求公开素材 URL，不能上传 input_reference 文件。
 if (isYuanyuGateway || /seedance|seedence|^wan3(?:\.0)?(?:-|$)/i.test(model)) {

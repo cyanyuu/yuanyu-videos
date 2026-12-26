@@ -47,6 +47,7 @@ export const nodeMetadataSchema = z.object({
     prompt: z.string().optional(),
     status: nodeStatusSchema.optional(),
     progress: z.number().min(0).max(100).optional(),
+    videoPhase: z.enum(["queued", "in_progress"]).optional(),
     errorDetails: z.string().optional(),
     fontSize: z.number().optional(),
     generationType: z.enum(["generation", "edit"]).optional(),

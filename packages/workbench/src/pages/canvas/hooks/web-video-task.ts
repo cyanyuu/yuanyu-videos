@@ -48,7 +48,7 @@ function setBinding(session: CanvasSession, binding: CanvasWebVideoTask, previou
     const status = binding.paused ? "idle" : "loading";
     if (!same || node.metadata?.webVideoSubmissionId !== undefined || node.metadata?.status !== status || node.metadata.errorDetails !== undefined) {
         session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((node) => node.id === binding.nodeId ? {
-            ...node, metadata: { ...node.metadata, webVideoSubmissionId: undefined, webVideoTask: binding, status, errorDetails: undefined },
+            ...node, metadata: { ...node.metadata, webVideoSubmissionId: undefined, webVideoTask: binding, status, progress: undefined, videoPhase: undefined, errorDetails: undefined },
         } : node) }), { source: { kind: "system", id: "web-video-task" }, history: false });
     }
 }
@@ -61,7 +61,7 @@ export async function saveWebVideoTask(session: CanvasSession, binding: CanvasWe
 }
 
 /** expected=null 创建，传原绑定恢复；省略时只查询已经保存的任务。 */
-export async function readWebVideoTaskResult(session: CanvasSession, binding: CanvasWebVideoTask, getConfig: () => AiConfig, signal: AbortSignal, apply: (file: UploadedFile) => boolean, options?: { expected?: CanvasWebVideoTask | null; originalFingerprint?: string; onAccepted?: () => void; onVideoProgress?: (progress: number | undefined) => void }): Promise<void> {
+export async function readWebVideoTaskResult(session: CanvasSession, binding: CanvasWebVideoTask, getConfig: () => AiConfig, signal: AbortSignal, apply: (file: UploadedFile) => boolean, options?: { expected?: CanvasWebVideoTask | null; originalFingerprint?: string; onAccepted?: () => void; onVideoProgress?: (progress: number | undefined, phase?: "queued" | "in_progress") => void }): Promise<void> {
     const owner = new AbortController();
     const observing = AbortSignal.any([signal, session.signal, owner.signal]);
     observing.throwIfAborted();

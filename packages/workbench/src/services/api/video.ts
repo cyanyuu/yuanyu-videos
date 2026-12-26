@@ -37,7 +37,7 @@ export async function waitForVideoGenerationTask(config: AiConfig | (() => Promi
             error.name = "VideoTaskFailed";
             throw error;
         }
-        options?.onVideoProgress?.(state.progress);
+        options?.onVideoProgress?.(state.progress, state.phase);
         if (attempt === 119) break;
         await delay(2500, options?.signal);
     }

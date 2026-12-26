@@ -12,10 +12,11 @@ export function MediaContent({ ctx }: CanvasNodeContentProps) {
     const { node, theme } = ctx;
     if (node.metadata?.status === "loading") {
         const progress = typeof node.metadata.progress === "number" ? node.metadata.progress : undefined;
+        const phase = node.metadata.videoPhase;
         return (
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-8" style={{ color: theme.node.activeStroke }}>
                 <div className="w-full max-w-56 space-y-2">
-                    <div className="flex items-center justify-between text-xs"><span>{progress === undefined ? "获取任务进度" : "生成中"}</span><span className="tabular-nums">{progress === undefined ? "" : `${Math.round(progress)}%`}</span></div>
+                    <div className="flex items-center justify-between text-xs"><span>{phase === "queued" ? "排队中" : progress === undefined ? "获取任务进度" : "生成中"}</span><span className="tabular-nums">{progress === undefined ? "" : `${Math.round(progress)}%`}</span></div>
                     <div className="h-1.5 overflow-hidden rounded-full" style={{ background: theme.node.stroke }}>
                         <div className={`h-full rounded-full transition-[width] duration-500 ${progress === undefined ? "w-1/3 animate-pulse" : ""}`} style={{ background: theme.node.activeStroke, ...(progress === undefined ? {} : { width: `${progress}%` }) }} />
                     </div>

@@ -58,7 +58,7 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
         width: videoSize.width,
         height: videoSize.height,
         position: { x: item.position.x + item.width / 2 - videoSize.width / 2, y: item.position.y + item.height / 2 - videoSize.height / 2 },
-        metadata: { ...item.metadata, ...videoMetadata(video), progress: undefined, webVideoSubmissionId: undefined, webVideoTask: undefined, ...extra },
+        metadata: { ...item.metadata, ...videoMetadata(video), progress: undefined, videoPhase: undefined, webVideoSubmissionId: undefined, webVideoTask: undefined, ...extra },
     };
 }
 
@@ -193,10 +193,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             await readWebVideoTaskResult(session, binding, () => useConfigStore.getState().config, signal, (video) => applyResult(binding.nodeId, "video", signal, (nodes) =>
                 nodes.map((node) => isWebVideoTaskOwner(projectId, node, binding) && sameWebVideoTask(node.metadata?.webVideoTask, binding) ? applyGeneratedVideo(node, video) : node),
                 binding.id,
-            ), { expected: options?.previous ?? null, originalFingerprint: options?.originalFingerprint, onAccepted: () => { accepted = true; options?.onAccepted?.(); }, onVideoProgress: (progress) => {
+            ), { expected: options?.previous ?? null, originalFingerprint: options?.originalFingerprint, onAccepted: () => { accepted = true; options?.onAccepted?.(); }, onVideoProgress: (progress, phase) => {
                 if (signal.aborted) return;
                 setGenerationNodes((nodes) => nodes.map((node) => node.id === binding.nodeId && isWebVideoTaskOwner(projectId, node, binding)
-                    ? { ...node, metadata: { ...node.metadata, progress } }
+                    ? { ...node, metadata: { ...node.metadata, progress, videoPhase: phase } }
                     : node));
             } });
         } catch (error) {
@@ -239,10 +239,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 request.webVideoSubmissionId = submissionId;
             }
             const options = task.options(nodeId, request.originNodeId, signal);
-            options.onVideoProgress = (progress) => {
+            options.onVideoProgress = (progress, phase) => {
                 if (signal.aborted) return;
                 setGenerationNodes((nodes) => nodes.map((item) => item.id === nodeId && item.type === CanvasNodeType.Video
-                    ? { ...item, metadata: { ...item.metadata, progress } }
+                    ? { ...item, metadata: { ...item.metadata, progress, videoPhase: phase } }
                     : item));
             };
             const originalFingerprint = submissionId ? await videoChannelFingerprint(config, config.model || config.videoModel, submissionId) : undefined;
@@ -432,7 +432,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             setRunningNodeId(nodeId);
             const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             const begin = (metadata: CanvasNodeMetadata) => {
-                const changes = { status: NODE_STATUS_LOADING, progress: undefined, errorDetails: undefined, tasks: undefined, prompt: effectivePrompt, composerContent: prompt, ...metadata };
+                const changes = { status: NODE_STATUS_LOADING, progress: undefined, videoPhase: undefined, errorDetails: undefined, tasks: undefined, prompt: effectivePrompt, composerContent: prompt, ...metadata };
                 if (rootId === nodeId) {
                     commitCanvas([{ type: "update_node", id: nodeId, metadata: changes }]);
                 } else {
@@ -717,7 +717,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
 
             let resultAccepted = false;
             try {
-                commitCanvas([{ type: "update_node", id: node.id, metadata: { status: NODE_STATUS_LOADING, progress: undefined, errorDetails: undefined, webVideoSubmissionId, images: node.metadata?.images?.map((image) => image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image) } }]);
+                commitCanvas([{ type: "update_node", id: node.id, metadata: { status: NODE_STATUS_LOADING, progress: undefined, videoPhase: undefined, errorDetails: undefined, webVideoSubmissionId, images: node.metadata?.images?.map((image) => image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image) } }]);
                 const saved = node.metadata?.references && (hasSavedImageMetadata || node.type === CanvasNodeType.Video) ? resolveMetadataReferences(node.metadata.references) : undefined;
                 const retryImages = saved?.images ?? (useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(node, commandContext.scope)) : []);
                 if (hasSavedImageMetadata && useReferenceImages && !saved?.images.length) throw new Error("参考图片已丢失，无法继续重试");
